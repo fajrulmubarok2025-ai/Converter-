@@ -638,10 +638,10 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     return (
       <div className="space-y-8">
         <div className="space-y-1.5">
-          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#1E1610] dark:text-[#F6F0E4] text-balance">
             {t.photoTitle}
           </h1>
-          <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
+          <p className="text-sm sm:text-[15px] text-[#685847] dark:text-[#A89F8F] max-w-2xl">
             {t.photoSubtitle}
           </p>
         </div>
@@ -652,7 +652,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             e.preventDefault();
             handleFileChange(e.dataTransfer.files);
           }}
-          className="rounded-3xl border-2 border-dashed border-slate-300/85 dark:border-white/[0.12] bg-white/80 dark:bg-[#0E131E]/75 backdrop-blur-md p-8 sm:p-12 text-center hover:border-blue-400/60 dark:hover:border-sky-400/35 transition-all"
+          className="rounded-3xl border-2 border-dashed border-[#8A6028]/28 dark:border-[#DFB365]/22 bg-[#FFFDF9]/82 dark:bg-[#101522]/78 backdrop-blur-md p-8 sm:p-12 text-center hover:border-[#8E5F1E]/55 dark:hover:border-[#DFB365]/45 transition-all"
         >
           <input
             ref={fileInputRef}
@@ -664,27 +664,27 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
               e.target.value = '';
             }}
           />
-          <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500/15 to-sky-400/15 dark:from-blue-500/20 dark:to-sky-400/10 ring-1 ring-blue-500/20 dark:ring-sky-400/20 text-blue-600 dark:text-sky-400 flex items-center justify-center mb-4">
+          <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-[#C99646]/20 to-[#8E5F1E]/10 dark:from-[#DFB365]/22 dark:to-[#9B6B25]/12 ring-1 ring-[#C99646]/30 dark:ring-[#DFB365]/28 text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center mb-4">
             <ImageIcon className="w-7 h-7" />
           </div>
-          <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
+          <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
             {t.uploadPhotoTitle}
           </h2>
-          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+          <p className="mt-1.5 text-sm text-[#685847] dark:text-[#A89F8F]">
             {t.uploadPhotoHint}
           </p>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-white text-sm font-semibold cursor-pointer"
+            className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
           >
             <Upload className="w-4 h-4" />
             <span>{t.choosePhotoBtn}</span>
           </button>
 
           {/* Sample photos */}
-          <div className="mt-10 pt-8 border-t border-slate-100 dark:border-slate-800/80">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">
+          <div className="mt-10 pt-8 border-t border-[#8A6028]/12 dark:border-[#DFB365]/12">
+            <p className="text-xs font-medium text-[#685847] dark:text-[#A89F8F] mb-4">
               {t.trySampleTitle}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl mx-auto">
@@ -693,9 +693,9 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                   key={sample.id}
                   type="button"
                   onClick={() => handleSampleClick(sample)}
-                  className="group rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-left hover:border-blue-500 transition-colors cursor-pointer"
+                  className="group rounded-xl overflow-hidden border border-[#8A6028]/16 dark:border-[#DFB365]/14 bg-[#F7F2E8] dark:bg-[#141A29] text-left hover:border-[#8E5F1E] dark:hover:border-[#DFB365] transition-colors cursor-pointer"
                 >
-                  <div className="aspect-[4/3] w-full overflow-hidden bg-slate-200 dark:bg-slate-800">
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-[#EFE8DB] dark:bg-[#1A2133]">
                     <img
                       src={sample.url}
                       alt={sample.id === 'coast' ? t.sampleCoast : t.sampleCoffee}
@@ -703,7 +703,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   </div>
-                  <div className="px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200">
+                  <div className="px-3.5 py-2.5 text-sm font-medium text-[#2E231A] dark:text-[#EAE2D3]">
                     {sample.id === 'coast' ? t.sampleCoast : t.sampleCoffee}
                   </div>
                 </button>
@@ -793,7 +793,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             type="button"
             onClick={handleSaveGallery}
             disabled={isExporting}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="btn-cinema inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>{t.saveToGallery}</span>
@@ -813,7 +813,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       {/* Editor 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Live Canvas Viewport */}
-        <div className="lg:col-span-8 rounded-3xl border border-slate-200/80 dark:border-white/[0.075] bg-slate-900/[0.04] dark:bg-[#0A0E17]/90 shadow-inner p-4 sm:p-6 flex flex-col items-center justify-center min-h-[320px] sm:min-h-[480px] select-none overflow-hidden">
+        <div className="lg:col-span-8 rounded-3xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 bg-[#EFE8DB]/55 dark:bg-[#090D18]/92 shadow-inner p-4 sm:p-6 flex flex-col items-center justify-center min-h-[320px] sm:min-h-[480px] select-none overflow-hidden">
           <div
             ref={canvasContainerRef}
             className="relative inline-block max-w-full leading-none canvas-checker rounded-lg overflow-hidden shadow-md"
@@ -866,7 +866,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                       onPointerMove={moveCropDrag}
                       onPointerUp={endCropDrag}
                       onPointerCancel={endCropDrag}
-                      className={`absolute w-6 h-6 rounded-full bg-white border-2 border-blue-600 shadow-md touch-none ${
+                      className={`absolute w-6 h-6 rounded-full bg-[#FFFDF9] border-2 border-[#8E5F1E] shadow-md touch-none ${
                         corner === 'nw'
                           ? '-top-3 -left-3 cursor-nwse-resize'
                           : corner === 'ne'
@@ -906,7 +906,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
         {/* Right: Tool Tabs & Inspector */}
         <div className="lg:col-span-4 cinema-card rounded-3xl overflow-hidden">
           {/* Tool Tabs Strip */}
-          <div className="flex overflow-x-auto no-scrollbar border-b border-slate-200 dark:border-slate-800 px-2 pt-2 gap-1">
+          <div className="flex overflow-x-auto no-scrollbar border-b border-[#8A6028]/14 dark:border-[#DFB365]/14 px-2 pt-2 gap-1">
             {tools.map((tool) => {
               const Icon = tool.icon;
               const active = activeTool === tool.id;
@@ -917,8 +917,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                   onClick={() => setActiveTool(tool.id)}
                   className={`flex flex-col items-center justify-center min-w-[56px] flex-1 min-h-[56px] px-2 py-2 rounded-t-xl text-[11px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap border-b-2 ${
                     active
-                      ? 'border-blue-600 dark:border-blue-500 text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'border-[#8E5F1E] dark:border-[#DFB365] text-[#8E5F1E] dark:text-[#DFB365] bg-[#FBF4E6]/80 dark:bg-[#1C2336]/75'
+                      : 'border-transparent text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                   }`}
                 >
                   <Icon className="w-4 h-4 mb-1" />
@@ -943,8 +943,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                       onClick={() => applyAspectPreset(ar.id, ar.ratio)}
                       className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                         present.aspectPreset === ar.id
-                          ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                          : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#3E3024] dark:text-[#DDD4C4] hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                       }`}
                     >
                       {ar.id === 'free' ? t.cropFree : ar.label}
@@ -987,8 +987,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                     onClick={() => commitState((prev) => ({...prev, flipX: !prev.flipX}))}
                     className={`flex items-center justify-center gap-2 min-h-[46px] rounded-xl border text-sm font-medium cursor-pointer ${
                       present.flipX
-                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#2E231A] dark:text-[#EAE2D3] hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                     }`}
                   >
                     <FlipHorizontal className="w-4 h-4" />
@@ -999,8 +999,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                     onClick={() => commitState((prev) => ({...prev, flipY: !prev.flipY}))}
                     className={`flex items-center justify-center gap-2 min-h-[46px] rounded-xl border text-sm font-medium cursor-pointer ${
                       present.flipY
-                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#2E231A] dark:text-[#EAE2D3] hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                     }`}
                   >
                     <FlipVertical className="w-4 h-4" />
@@ -1051,11 +1051,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                         onClick={() => commitState((prev) => ({...prev, filter: preset.id}))}
                         className={`rounded-xl overflow-hidden border text-left transition-colors cursor-pointer ${
                           active
-                            ? 'border-blue-600 dark:border-blue-500 ring-1 ring-blue-600/30'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600'
+                            ? 'border-[#8E5F1E] dark:border-[#DFB365] ring-1 ring-[#C99646]/35'
+                            : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 hover:border-[#8E5F1E]/45 dark:hover:border-[#DFB365]/35'
                         }`}
                       >
-                        <div className="aspect-[16/10] w-full overflow-hidden bg-slate-200 dark:bg-slate-800">
+                        <div className="aspect-[16/10] w-full overflow-hidden bg-[#EFE8DB] dark:bg-[#1A2133]">
                           <img
                             src={photoSrc}
                             alt={filterLabel(preset.id)}
@@ -1067,8 +1067,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                         <div
                           className={`px-2.5 py-1.5 text-xs font-semibold truncate ${
                             active
-                              ? 'text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-                              : 'text-slate-700 dark:text-slate-300'
+                              ? 'text-[#8E5F1E] dark:text-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336]'
+                              : 'text-[#3E3024] dark:text-[#DDD4C4]'
                           }`}
                         >
                           {filterLabel(preset.id)}
@@ -1189,7 +1189,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                   <button
                     type="button"
                     onClick={addTextLayer}
-                    className="min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold whitespace-nowrap cursor-pointer"
+                    className="btn-cinema min-h-[44px] px-4 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer"
                   >
                     {t.addTextBtn}
                   </button>
@@ -1325,7 +1325,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                             }
                             className={`w-8 h-8 rounded-full border-2 cursor-pointer ${
                               selectedLayer.color === col
-                                ? 'border-blue-600 scale-110'
+                                ? 'border-[#8E5F1E] dark:border-[#DFB365] scale-110'
                                 : 'border-slate-300 dark:border-slate-600'
                             }`}
                             style={{backgroundColor: col}}
@@ -1354,7 +1354,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                             }
                             className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
                               selectedLayer.bgColor === bg
-                                ? 'border-blue-600 ring-1 ring-blue-500/40'
+                                ? 'border-[#8E5F1E] dark:border-[#DFB365] ring-1 ring-[#C99646]/45'
                                 : 'border-slate-300 dark:border-slate-600'
                             }`}
                             style={{
@@ -1380,8 +1380,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                       }
                       className={`min-h-[38px] px-4 rounded-xl border text-xs font-semibold cursor-pointer ${
                         selectedLayer.bold
-                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                          : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#3E3024] dark:text-[#DDD4C4]'
                       }`}
                     >
                       {t.textBold}
@@ -1554,8 +1554,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                         onClick={() => setExportRes(opt.id)}
                         className={`min-h-[50px] p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                           exportRes === opt.id
-                            ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
-                            : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336]'
+                            : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                         }`}
                       >
                         <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -1636,7 +1636,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                     type="button"
                     disabled={isExporting}
                     onClick={handleSaveGallery}
-                    className="w-full min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="btn-cinema w-full min-h-[46px] rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>{t.saveToGallery}</span>

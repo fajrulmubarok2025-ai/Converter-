@@ -51,12 +51,14 @@ export const FamilyPhotoModal: React.FC<FamilyPhotoModalProps> = ({open, onClose
           </button>
         </div>
 
+        <div className="batik-rule w-full" />
+
         {/* Permanent Caption */}
-        <div className="p-6 space-y-2 text-center">
-          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-amber-50 leading-snug">
+        <div className="p-6 space-y-2 text-center bg-[#FFFDF9] dark:bg-[#101522]">
+          <h2 className="font-display text-2xl font-bold text-[#1E1610] dark:text-[#F6E2B3] leading-snug">
             {t.familyDefaultTitle}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300/95 leading-relaxed">
+          <p className="text-sm text-[#5C4B3B] dark:text-[#CBC1AF] leading-relaxed">
             {t.familyDefaultMessage}
           </p>
         </div>

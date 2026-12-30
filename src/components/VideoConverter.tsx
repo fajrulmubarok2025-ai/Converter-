@@ -301,6 +301,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     }
   };
 
+  const completedJobs = jobs.filter((j) => j.status === 'completed' && j.outputBlob);
   const hasCompleted = jobs.some((j) => j.status === 'completed' || j.status === 'error');
   const activeFactor =
     outputFormat === 'mp3'
@@ -308,9 +309,54 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       : compressionOptions.find((o) => o.value === compression)?.factor ?? 0.55;
 
   const totalSelectedSize = selectedItems.reduce((acc, it) => acc + it.file.size, 0);
+  const totalSelectedDuration = selectedItems.reduce((acc, it) => {
+    const start = it.trimStart ?? 0;
+    const end = it.trimEnd ?? it.duration ?? 0;
+    return acc + (end > start ? end - start : it.duration ?? 0);
+  }, 0);
+  const totalEstimatedOutput = selectedItems.reduce(
+    (acc, it) => acc + Math.max(100_000, it.file.size * activeFactor),
+    0,
+  );
   const selectedVideoList = selectedItems.filter((it) => !isAudioFile(it.file));
   const videoIndexById = new Map<string, number>();
   selectedVideoList.forEach((v, idx) => videoIndexById.set(v.id, idx));
+
+  const handleDownloadAll = async () => {
+    if (completedJobs.length === 0) return;
+    const isId = t.clearCompleted.toLowerCase().includes('bersih');
+    if (isNativeCapacitor()) {
+      const first = completedJobs[0];
+      if (first?.outputBlob) {
+        const safeName = sanitizeFilename(first.outputFileName);
+        const res = await shareFileNative(first.outputBlob, safeName, safeName);
+        if (res === 'unsupported') {
+          downloadBlob(first.outputBlob, safeName, first.outputUrl);
+        }
+      }
+      if (completedJobs.length > 1) {
+        onToast(
+          isId
+            ? 'Bagikan satu per satu di APK agar file tersimpan aman.'
+            : 'Share each file one by one on APK to save safely.',
+        );
+      }
+      return;
+    }
+
+    onToast(
+      isId
+        ? `Mengunduh ${completedJobs.length} file secara berurutan...`
+        : `Downloading ${completedJobs.length} files sequentially...`,
+    );
+    completedJobs.forEach((job, idx) => {
+      setTimeout(() => {
+        if (job.outputBlob && job.outputBlob.size > 0) {
+          downloadBlob(job.outputBlob, sanitizeFilename(job.outputFileName), job.outputUrl);
+        }
+      }, idx * 350);
+    });
+  };
 
   const quickPresets = [
     {
@@ -340,10 +386,10 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#1E1610] dark:text-[#F6F0E4] text-balance">
             {t.converterTitle}
           </h1>
-          <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
+          <p className="text-sm sm:text-[15px] text-[#685847] dark:text-[#A89F8F] max-w-2xl">
             {t.converterSubtitle}
           </p>
         </div>
@@ -358,7 +404,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               ? 'border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
               : notificationStatus === 'denied' || notificationStatus === 'iframe_blocked'
                 ? 'border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-900/40'
-                : 'cinema-card text-slate-700 dark:text-slate-200 hover:border-blue-500/40'
+                : 'cinema-card text-[#2E231A] dark:text-[#EAE2D3] hover:border-[#8E5F1E]/45 dark:hover:border-[#DFB365]/40'
           }`}
           title={t.notificationDesc}
         >
@@ -398,8 +444,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             }}
             className={`rounded-3xl border-2 border-dashed p-7 sm:p-10 text-center transition-all duration-300 ${
               isDragging
-                ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/35 scale-[1.01] shadow-[0_0_0_6px_rgba(37,99,235,0.12)]'
-                : 'border-slate-300/85 dark:border-white/[0.12] bg-white/80 dark:bg-[#0E131E]/75 backdrop-blur-md hover:border-blue-400/60 dark:hover:border-sky-400/35'
+                ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#192034] scale-[1.01] shadow-[0_0_0_6px_rgba(201,150,70,0.16)]'
+                : 'border-[#8A6028]/28 dark:border-[#DFB365]/22 bg-[#FFFDF9]/82 dark:bg-[#101522]/78 backdrop-blur-md hover:border-[#8E5F1E]/55 dark:hover:border-[#DFB365]/45'
             }`}
           >
             <input
@@ -414,21 +460,21 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               }}
             />
 
-            <div className="mx-auto w-15 h-15 rounded-2xl bg-gradient-to-br from-blue-500/15 to-sky-400/15 dark:from-blue-500/20 dark:to-sky-400/10 ring-1 ring-blue-500/20 dark:ring-sky-400/20 text-blue-600 dark:text-sky-400 flex items-center justify-center mb-4">
+            <div className="mx-auto w-15 h-15 rounded-2xl bg-gradient-to-br from-[#C99646]/20 to-[#8E5F1E]/10 dark:from-[#DFB365]/22 dark:to-[#9B6B25]/12 ring-1 ring-[#C99646]/30 dark:ring-[#DFB365]/28 text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center mb-4">
               <Upload className="w-6 h-6" />
             </div>
 
-            <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
               {t.dropVideoTitle}
             </h2>
-            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-sm text-[#685847] dark:text-[#A89F8F]">
               {t.dropVideoHint}
             </p>
 
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-white text-sm font-semibold cursor-pointer"
+              className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{selectedItems.length > 0 ? t.addMoreFiles : t.chooseVideoBtn}</span>
@@ -437,27 +483,32 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
           {/* Selected Files Ready to Convert (with crop preview thumbnails & trim info) */}
           {selectedItems.length > 0 && (
-            <div className="cinema-card rounded-2xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden animate-card-enter">
+            <div className="cinema-card rounded-2xl divide-y divide-[#8A6028]/10 dark:divide-[#DFB365]/10 overflow-hidden animate-card-enter">
               <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {t.selectedFiles} ({selectedItems.length})
+                <div className="space-y-0.5">
+                  <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
+                    {t.selectedFiles} ({selectedItems.length})
+                  </div>
+                  <div className="text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F]">
+                    {formatBytes(totalSelectedSize)} → ~{formatBytes(totalEstimatedOutput)}
+                    {totalSelectedDuration > 0 ? ` · ${formatDuration(totalSelectedDuration)}` : ''}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                <div className="flex items-center gap-3 text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num">
                   {selectedVideoList.length > 0 && outputFormat !== 'mp3' && (
                     <button
                       type="button"
                       onClick={() => handleOpenCropModal(0)}
-                      className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-sans font-semibold hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[#8E5F1E] dark:text-[#DFB365] font-sans font-semibold hover:underline cursor-pointer"
                     >
                       <Crop className="w-3.5 h-3.5" />
                       <span>{t.openBatchCropBtn}</span>
                     </button>
                   )}
-                  <span>{formatBytes(totalSelectedSize)}</span>
                   <button
                     type="button"
                     onClick={() => setSelectedItems([])}
-                    className="text-slate-500 hover:text-red-600 dark:hover:text-red-400 font-sans font-medium cursor-pointer"
+                    className="text-[#685847] dark:text-[#A89F8F] hover:text-red-600 dark:hover:text-red-400 font-sans font-medium cursor-pointer"
                   >
                     {t.clearAll}
                   </button>
@@ -489,8 +540,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       type="button"
                       disabled={isAudio || outputFormat === 'mp3'}
                       onClick={() => !isAudio && outputFormat !== 'mp3' && handleOpenCropModal(videoIdx)}
-                      className={`relative w-14 h-11 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 overflow-hidden ${
-                        !isAudio && outputFormat !== 'mp3' ? 'cursor-pointer hover:ring-2 hover:ring-blue-500/60' : 'cursor-default'
+                      className={`relative w-14 h-11 rounded-lg bg-[#EFE8DB] dark:bg-[#1A2133] text-[#685847] dark:text-[#C5BBA8] flex items-center justify-center shrink-0 overflow-hidden ${
+                        !isAudio && outputFormat !== 'mp3' ? 'cursor-pointer hover:ring-2 hover:ring-[#C99646]/65' : 'cursor-default'
                       }`}
                     >
                       {item.thumbUrl ? (
@@ -498,7 +549,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                           <img src={item.thumbUrl} alt="" className="w-full h-full object-cover" />
                           {geo && cropMode === 'fill' && item.width && item.height && (
                             <div
-                              className="absolute border border-blue-400 shadow-[0_0_0_99px_rgba(0,0,0,0.45)] pointer-events-none"
+                              className="absolute border border-[#E5BC70] shadow-[0_0_0_99px_rgba(0,0,0,0.45)] pointer-events-none"
                               style={{
                                 left: `${(geo.sx / item.width) * 100}%`,
                                 top: `${(geo.sy / item.height) * 100}%`,
@@ -516,10 +567,10 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                     </button>
 
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                      <div className="text-sm font-medium text-[#1E1610] dark:text-[#F6F0E4] truncate">
                         {item.file.name}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <div className="text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>{formatBytes(item.file.size)}</span>
                         {item.width && item.height ? (
                           <>
@@ -539,7 +590,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         {hasTrim && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-blue-600 dark:text-blue-400 font-sans font-medium">
+                            <span className="text-[#8E5F1E] dark:text-[#DFB365] font-sans font-medium">
                               ✂ {formatDuration(item.trimStart ?? 0)}–{formatDuration(item.trimEnd ?? item.duration)}
                             </span>
                           </>
@@ -557,7 +608,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         onClick={() => handleOpenCropModal(videoIdx)}
                         aria-label={t.openBatchCropBtn}
                         title={t.openBatchCropBtn}
-                        className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors cursor-pointer shrink-0"
+                        className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#685847] hover:text-[#8E5F1E] hover:bg-[#FBF4E6] dark:text-[#A89F8F] dark:hover:text-[#DFB365] dark:hover:bg-[#1C2336] transition-colors cursor-pointer shrink-0"
                       >
                         <Scissors className="w-4 h-4" />
                       </button>
@@ -567,7 +618,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       type="button"
                       onClick={() => removeSelected(item.id)}
                       aria-label={t.removeFile}
-                      className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer shrink-0"
+                      className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#8E7D6A] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer shrink-0"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -579,28 +630,43 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
           {/* Queue & Results List */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
                 {t.queueTitle}
               </h2>
-              {hasCompleted && (
-                <button
-                  type="button"
-                  onClick={onClearCompleted}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
-                >
-                  {t.clearCompleted}
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                {completedJobs.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAll}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8E5F1E] dark:text-[#DFB365] hover:underline cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {t.clearCompleted.toLowerCase().includes('bersih')
+                        ? `Unduh Semua (${completedJobs.length})`
+                        : `Download All (${completedJobs.length})`}
+                    </span>
+                  </button>
+                )}
+                {hasCompleted && (
+                  <button
+                    type="button"
+                    onClick={onClearCompleted}
+                    className="text-xs font-medium text-[#685847] hover:text-[#1E1610] dark:text-[#A89F8F] dark:hover:text-[#F6F0E4] cursor-pointer"
+                  >
+                    {t.clearCompleted}
+                  </button>
+                )}
+              </div>
             </div>
 
             {jobs.length === 0 ? (
               <div className="cinema-card rounded-2xl px-6 py-10 text-center">
-                <p className="text-sm text-slate-500 dark:text-slate-400">{t.queueEmpty}</p>
-                <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">{t.bgHint}</p>
+                <p className="text-sm text-[#685847] dark:text-[#A89F8F]">{t.queueEmpty}</p>
               </div>
             ) : (
-              <div className="cinema-card rounded-2xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden">
+              <div className="cinema-card rounded-2xl divide-y divide-[#8A6028]/10 dark:divide-[#DFB365]/10 overflow-hidden">
                 {jobs.map((job) => {
                   const savedPct =
                     job.outputSize && job.sourceSize > 0
@@ -621,10 +687,10 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         <div
                           className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                             job.status === 'completed'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
                               : job.status === 'error'
                                 ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400'
-                                : 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                                : 'bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
                           }`}
                         >
                           {job.status === 'completed' ? (
@@ -637,13 +703,13 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
                             {job.outputFileName}
                           </div>
 
                           {/* Clean unboxed metadata row */}
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            <span className="font-medium text-slate-700 dark:text-slate-300">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#685847] dark:text-[#A89F8F]">
+                            <span className="font-medium text-[#3E3024] dark:text-[#DDD4C4]">
                               {job.status === 'queued'
                                 ? t.statusQueued
                                 : job.status === 'loading_engine'
@@ -726,9 +792,9 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         job.status === 'loading_engine' ||
                         job.status === 'converting') && (
                         <div className="space-y-1.5">
-                          <div className="relative h-2 w-full rounded-full bg-slate-100 dark:bg-white/[0.08] overflow-hidden">
+                          <div className="relative h-2 w-full rounded-full bg-[#EFE8DB] dark:bg-[#1E2538] overflow-hidden">
                             <div
-                              className="relative h-full rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-400 transition-transform duration-300 ease-out origin-left overflow-hidden progress-shimmer"
+                              className="relative h-full rounded-full bg-gradient-to-r from-[#9B6B25] via-[#DFB365] to-[#E9C982] transition-transform duration-300 ease-out origin-left overflow-hidden progress-shimmer"
                               style={{
                                 transform: `scaleX(${Math.max(0.06, job.progress / 100)})`,
                               }}
@@ -744,7 +810,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                             href={job.outputUrl || '#'}
                             download={sanitizeFilename(job.outputFileName)}
                             onClick={(e) => handleDownloadClick(job, e)}
-                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs sm:text-sm font-medium hover:bg-slate-800 dark:hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#2A1F15] dark:bg-[#F6F0E4] text-[#FFFDF9] dark:text-[#140F08] text-xs sm:text-sm font-medium hover:bg-[#3B2C1E] dark:hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Download className="w-4 h-4" />
                             <span>{t.download}</span>
@@ -753,7 +819,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                           <button
                             type="button"
                             onClick={() => handleShareSave(job)}
-                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[#3E3024] dark:text-[#DDD4C4] text-xs sm:text-sm font-medium hover:bg-[#EFE8DB]/60 dark:hover:bg-[#1A2133] transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Share2 className="w-3.5 h-3.5" />
                             <span>{t.saveShareBtn}</span>
@@ -772,7 +838,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                             <button
                               type="button"
                               onClick={() => setPreviewJob(job)}
-                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[#3E3024] dark:text-[#DDD4C4] text-xs sm:text-sm font-medium hover:bg-[#EFE8DB]/60 dark:hover:bg-[#1A2133] transition-colors cursor-pointer whitespace-nowrap"
                             >
                               <Play className="w-3.5 h-3.5" />
                               <span>Preview</span>
@@ -792,8 +858,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
         <div className="lg:col-span-5 cinema-card rounded-3xl p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
           {/* One-Tap Scenario Presets */}
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#685847] dark:text-[#A89F8F]">
+              <Sparkles className="w-3.5 h-3.5 text-[#8E5F1E] dark:text-[#DFB365]" />
               <span>{t.quickPresetsLabel}</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -802,7 +868,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                   key={p.label}
                   type="button"
                   onClick={() => applyQuickPreset(p.label, p.cfg)}
-                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[34px] px-3 rounded-lg border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#F7F2E8]/75 dark:bg-[#161C2C]/80 hover:border-[#8E5F1E] hover:text-[#8E5F1E] dark:hover:border-[#DFB365] dark:hover:text-[#DFB365] text-xs font-medium text-[#3E3024] dark:text-[#DDD4C4] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {p.label}
                 </button>
@@ -810,14 +876,14 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             </div>
           </div>
 
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
-            <div className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
-              <SlidersHorizontal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <div className="border-t border-[#8A6028]/12 dark:border-[#DFB365]/12 pt-4 space-y-3">
+            <div className="flex items-center gap-2 text-base font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
+              <SlidersHorizontal className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
               <span>{t.outputFormat}</span>
             </div>
 
             {/* Format Segmented Control */}
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
               {FORMAT_OPTIONS.map((fmt) => (
                 <button
                   key={fmt.value}
@@ -825,8 +891,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                   onClick={() => setOutputFormat(fmt.value)}
                   className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     outputFormat === fmt.value
-                      ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                      : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                   }`}
                 >
                   {fmt.label}
@@ -837,7 +903,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
           {outputFormat === 'mp3' ? (
             <div className="space-y-3">
-              <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              <div className="text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
                 {t.audioBitrate}
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -848,12 +914,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                     onClick={() => setAudioBitrate(br)}
                     className={`min-h-[48px] px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                       audioBitrate === br
-                        ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#3E3024] dark:text-[#DDD4C4] hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                     }`}
                   >
                     <div className="text-sm font-semibold font-mono-num">{br} kbps</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-[#685847] dark:text-[#A89F8F]">
                       {br === '128'
                         ? t.presetCompact
                         : br === '192'
@@ -871,22 +937,22 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               {/* Batch Aspect Ratio & Cropping Tool */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                    <Crop className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                    <Crop className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
                     <span>{t.batchCropTitle}</span>
                   </div>
                   {selectedVideoList.length > 0 && (
                     <button
                       type="button"
                       onClick={() => handleOpenCropModal(0)}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
+                      className="text-xs font-semibold text-[#8E5F1E] dark:text-[#DFB365] hover:underline cursor-pointer whitespace-nowrap"
                     >
                       {t.openBatchCropBtn}
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                   {ASPECT_OPTIONS.map((ar) => {
                     const active = aspectRatio === ar.value;
                     return (
@@ -896,14 +962,14 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         onClick={() => setAspectRatio(ar.value)}
                         className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-1 text-[11px] font-semibold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                            : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                         }`}
                       >
                         <span
                           className={`${ar.boxW} ${ar.boxH} rounded-[2px] border-[1.5px] ${
                             active
-                              ? 'border-blue-600 dark:border-blue-400 bg-blue-100/60 dark:bg-blue-900/40'
+                              ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#C99646]/20 dark:bg-[#DFB365]/20'
                               : 'border-current opacity-70'
                           }`}
                         />
@@ -917,14 +983,14 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
                 {aspectRatio !== 'original' && (
                   <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                       <button
                         type="button"
                         onClick={() => setCropMode('fill')}
                         className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                           cropMode === 'fill'
-                            ? 'bg-white dark:bg-[#131822] text-slate-900 dark:text-slate-100 shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400'
+                            ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#1E1610] dark:text-[#F6F0E4] shadow-sm'
+                            : 'text-[#685847] dark:text-[#A89F8F]'
                         }`}
                       >
                         {t.cropModeFill}
@@ -934,8 +1000,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         onClick={() => setCropMode('fit')}
                         className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                           cropMode === 'fit'
-                            ? 'bg-white dark:bg-[#131822] text-slate-900 dark:text-slate-100 shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400'
+                            ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#1E1610] dark:text-[#F6F0E4] shadow-sm'
+                            : 'text-[#685847] dark:text-[#A89F8F]'
                         }`}
                       >
                         {t.cropModeFit}
@@ -944,8 +1010,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
                     {cropMode === 'fill' && (
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">{t.cropFocusLabel}</span>
-                        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+                        <span className="text-[#685847] dark:text-[#A89F8F]">{t.cropFocusLabel}</span>
+                        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                           {[
                             {label: t.cropAnchorStart, val: 0},
                             {label: t.cropAnchorCenter, val: 0.5},
@@ -960,8 +1026,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                               }}
                               className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                                 batchOffsetX === pos.val && batchOffsetY === pos.val
-                                  ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                                  : 'text-slate-600 dark:text-slate-400'
+                                  ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                                  : 'text-[#685847] dark:text-[#A89F8F]'
                               }`}
                             >
                               {pos.label}
@@ -976,7 +1042,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
               {/* Compression presets */}
               <div className="space-y-2.5">
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                <div className="text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
                   {t.compressionLevel}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -987,20 +1053,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       onClick={() => setCompression(opt.value)}
                       className={`min-h-[56px] p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                         compression === opt.value
-                          ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
-                          : 'border-slate-200 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336]'
+                          : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                       }`}
                     >
                       <div
                         className={`text-sm font-semibold ${
                           compression === opt.value
-                            ? 'text-blue-700 dark:text-blue-300'
-                            : 'text-slate-900 dark:text-slate-100'
+                            ? 'text-[#8E5F1E] dark:text-[#DFB365]'
+                            : 'text-[#1E1610] dark:text-[#F6F0E4]'
                         }`}
                       >
                         {opt.label}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      <div className="text-xs text-[#685847] dark:text-[#A89F8F] mt-0.5 leading-snug">
                         {opt.desc}
                       </div>
                     </button>
@@ -1010,10 +1076,10 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
               {/* Resolution selector */}
               <div className="space-y-2.5">
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                <div className="text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
                   {t.resolution}
                 </div>
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                   {RESOLUTION_OPTIONS.map((res) => (
                     <button
                       key={res}
@@ -1021,8 +1087,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       onClick={() => setResolution(res)}
                       className={`min-h-[40px] rounded-lg text-xs font-semibold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
                         resolution === res
-                          ? 'bg-white dark:bg-[#131822] text-slate-900 dark:text-slate-100 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#1E1610] dark:text-[#F6F0E4] shadow-sm'
+                          : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                       }`}
                     >
                       {res === 'original' ? t.resOriginal : `${res}p`}
@@ -1033,11 +1099,11 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
               {/* Playback Speed */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                  <Gauge className="w-4 h-4 text-slate-500" />
+                <div className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                  <Gauge className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
                   <span>{t.playbackSpeedLabel}</span>
                 </div>
-                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                   {SPEED_OPTIONS.map((sp) => (
                     <button
                       key={sp}
@@ -1045,8 +1111,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       onClick={() => setSpeed(sp)}
                       className={`min-h-[36px] rounded-lg text-xs font-semibold font-mono-num transition-colors cursor-pointer whitespace-nowrap ${
                         speed === sp
-                          ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                          : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                       }`}
                     >
                       {sp}×
@@ -1061,8 +1127,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 onClick={() => setMuteAudio((m) => !m)}
                 className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   muteAudio
-                    ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                    : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#3E3024] dark:text-[#DDD4C4] hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                 }`}
               >
                 <span className="flex items-center gap-2.5 text-left">
@@ -1074,7 +1140,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </span>
                 <span
                   className={`w-9 h-5 rounded-full transition-colors relative shrink-0 ${
-                    muteAudio ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                    muteAudio ? 'bg-[#8E5F1E] dark:bg-[#DFB365]' : 'bg-[#D8CCB7] dark:bg-[#2D354A]'
                   }`}
                 >
                   <span
@@ -1092,13 +1158,13 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             type="button"
             disabled={selectedItems.length === 0}
             onClick={handleStart}
-            className="w-full min-h-[48px] px-5 py-3 rounded-xl text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-white/[0.06] dark:disabled:text-slate-500 disabled:shadow-none disabled:bg-none btn-cinema"
+            className="w-full min-h-[48px] px-5 py-3 rounded-xl text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:bg-[#E7DEC9] disabled:text-[#8E7D6A] dark:disabled:bg-[#1B2234] dark:disabled:text-[#6E675A] disabled:shadow-none disabled:bg-none btn-cinema"
           >
             {t.startConvertBg}
             {selectedItems.length > 0 ? ` (${selectedItems.length})` : ''}
           </button>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          <p className="text-xs text-[#685847] dark:text-[#A89F8F] leading-relaxed">
             {t.bgHint}
           </p>
         </div>
@@ -1128,26 +1194,26 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
           onClick={() => setPreviewJob(null)}
         >
           <div
-            className="w-full max-w-2xl rounded-3xl bg-white/95 dark:bg-[#0E131E]/95 border border-slate-200/80 dark:border-white/[0.08] overflow-hidden shadow-2xl animate-modal-in"
+            className="w-full max-w-2xl rounded-3xl bg-[#FFFDF9]/97 dark:bg-[#0F1422]/97 border border-[#8A6028]/18 dark:border-[#DFB365]/18 overflow-hidden shadow-2xl animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+            <div className="px-5 py-3.5 border-b border-[#8A6028]/14 dark:border-[#DFB365]/14 flex items-center justify-between gap-3">
+              <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
                 {previewJob.outputFileName}
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewJob(null)}
-                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB]/70 dark:hover:bg-[#1A2133] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 bg-slate-950 flex items-center justify-center">
+            <div className="p-4 bg-[#090D18] flex items-center justify-center">
               {previewJob.outputFormat === 'mp3' ? (
                 <div className="w-full py-10 px-4 text-center space-y-4">
-                  <FileAudio className="w-12 h-12 text-blue-400 mx-auto" />
+                  <FileAudio className="w-12 h-12 text-[#DFB365] mx-auto" />
                   <audio controls src={previewJob.outputUrl} className="w-full" />
                 </div>
               ) : (
@@ -1159,12 +1225,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               )}
             </div>
 
-            <div className="px-5 py-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-[#8A6028]/14 dark:border-[#DFB365]/14">
               <a
                 href={previewJob.outputUrl || '#'}
                 download={sanitizeFilename(previewJob.outputFileName)}
                 onClick={(e) => handleDownloadClick(previewJob, e)}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#2A1F15] dark:bg-[#F6F0E4] text-[#FFFDF9] dark:text-[#140F08] text-sm font-medium cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>{t.download}</span>
@@ -1172,7 +1238,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               <button
                 type="button"
                 onClick={() => handleShareSave(previewJob)}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[#3E3024] dark:text-[#DDD4C4] text-sm font-medium hover:bg-[#EFE8DB]/60 dark:hover:bg-[#1A2133] cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
                 <span>{t.saveShareBtn}</span>

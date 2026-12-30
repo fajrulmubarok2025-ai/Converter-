@@ -29,7 +29,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-[#0E131E]/95 border border-slate-200/80 dark:border-white/[0.08] p-6 space-y-5 shadow-2xl animate-modal-in"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9]/97 dark:bg-[#0F1422]/97 border border-[#8A6028]/18 dark:border-[#DFB365]/18 p-6 space-y-5 shadow-2xl animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -41,7 +41,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
                 <BellOff className="w-5 h-5 text-amber-600 dark:text-amber-400" />
               )}
             </div>
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+            <h2 className="text-base sm:text-lg font-semibold text-[#1E1610] dark:text-[#F6F0E4] leading-snug">
               {t.notifHelpTitle}
             </h2>
           </div>
@@ -49,7 +49,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB]/70 dark:hover:bg-[#1A2133] cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -70,7 +70,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
               href={currentUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              className="btn-cinema w-full min-h-[46px] px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2"
             >
               <ExternalLink className="w-4 h-4" />
               <span>{t.notifHelpOpenNewTab}</span>
@@ -79,22 +79,22 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
         ) : (
           <div className="space-y-4">
             <div className="space-y-1">
-              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
                 {t.notifHelpDeniedTitle}
               </div>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#685847] dark:text-[#A89F8F] leading-relaxed">
                 {t.notifHelpDeniedDesc}
               </p>
             </div>
 
-            <ol className="space-y-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+            <ol className="space-y-2.5 rounded-xl bg-[#F7F2E8]/80 dark:bg-[#141A29]/80 border border-[#8A6028]/14 dark:border-[#DFB365]/14 p-4 text-xs sm:text-sm text-[#3E3024] dark:text-[#DDD4C4] leading-relaxed">
               <li>{t.notifHelpStep1}</li>
               <li>{t.notifHelpStep2}</li>
               <li>{t.notifHelpStep3}</li>
             </ol>
 
-            <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <Smartphone className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 text-xs text-[#685847] dark:text-[#A89F8F]">
+              <Smartphone className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0 mt-0.5" />
               <span>{t.notifHelpApkNote}</span>
             </div>
           </div>
@@ -110,7 +110,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
             <button
               type="button"
               onClick={onRecheck}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="btn-cinema flex-1 min-h-[44px] px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>{t.notifHelpRecheck}</span>
@@ -119,7 +119,7 @@ export const NotificationHelpModal: React.FC<NotificationHelpModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className={`${isIframe ? 'w-full' : 'px-5'} min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer`}
+            className={`${isIframe ? 'w-full' : 'px-5'} min-h-[44px] rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4] hover:bg-[#EFE8DB]/60 dark:hover:bg-[#1A2133] cursor-pointer`}
           >
             {t.close}
           </button>

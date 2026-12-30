@@ -505,17 +505,24 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col cinema-backdrop text-slate-900 dark:text-slate-100 transition-colors duration-300">
+    <div className="min-h-screen flex flex-col cinema-backdrop text-[#1E1610] dark:text-[#F6F0E4] transition-colors duration-300">
       {/* Top Bar Contract: Zone 1 Brand — Zone 2 Nav links — Zone 3 Family Photo + Settings */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/82 dark:bg-[#060910]/82 backdrop-blur-xl border-b border-slate-200/75 dark:border-white/[0.065]">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text element wordmark */}
+      <header className="sticky top-0 z-30 bg-[#FFFDF9]/86 dark:bg-[#080C15]/86 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand mark + Playfair Display wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('converter')}
-            className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-80"
+            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-85"
           >
-            {t.appName}
+            <img
+              src="/pwa-192x192.png"
+              alt=""
+              className="w-7 h-7 rounded-lg ring-1 ring-[#C99646]/40 shadow-sm shrink-0"
+            />
+            <span className="font-display text-xl font-bold tracking-tight text-[#1E1610] dark:text-[#FAF4E8]">
+              {t.appName}
+            </span>
           </button>
 
           {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
@@ -529,14 +536,14 @@ export default function App() {
                   onClick={() => setActiveTab(item.id)}
                   className={`relative py-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'text-slate-900 dark:text-white font-semibold'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'text-[#7F5318] dark:text-[#E5BC70] font-semibold'
+                      : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#FAF4E8]'
                   }`}
                 >
                   {item.label}
                   {item.id === 'converter' && activeJobsCount > 0 ? ` (${activeJobsCount})` : ''}
                   <span
-                    className={`pointer-events-none absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-full bg-gradient-to-r from-blue-500 to-sky-400 transition-all duration-300 ${
+                    className={`pointer-events-none absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-full bg-gradient-to-r from-[#9B6B25] via-[#DFB365] to-[#9B6B25] transition-all duration-300 ${
                       active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
                     }`}
                   />
@@ -552,7 +559,7 @@ export default function App() {
               onClick={() => setFamilyModalOpen(true)}
               aria-label={t.familyIconLabel}
               title={t.familyIconLabel}
-              className="w-[38px] h-[38px] rounded-full overflow-hidden ring-2 ring-amber-400/50 dark:ring-amber-300/45 hover:ring-blue-500 dark:hover:ring-sky-400 hover:scale-105 active:scale-95 transition-all duration-200 shadow-md shrink-0 cursor-pointer"
+              className="w-[38px] h-[38px] rounded-full overflow-hidden ring-2 ring-[#C99646]/65 dark:ring-[#DFB365]/55 hover:ring-[#8E5F1E] dark:hover:ring-[#F3D18E] hover:scale-105 active:scale-95 transition-all duration-200 shadow-md shrink-0 cursor-pointer"
             >
               <img
                 src={FAMILY_PHOTO_URL}
@@ -564,26 +571,27 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={t.settingsTitle}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-200/80 dark:border-white/[0.09] bg-white/90 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/[0.08] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9]/90 dark:bg-white/[0.04] text-[#4A3825] dark:text-[#EDE4D3] text-xs sm:text-sm font-medium hover:bg-[#F5EFE3] dark:hover:bg-white/[0.08] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Settings className="w-4 h-4" />
               <span className="hidden sm:inline">{t.settingsTitle}</span>
             </button>
           </div>
         </div>
+        <div className="batik-rule w-full" />
       </header>
 
       {/* Subtle in-app install bar when browser offers PWA installation */}
       {isInstallable && !isInstalled && activeTab !== 'updates' && (
-        <div className="bg-blue-50/90 dark:bg-blue-950/35 border-b border-blue-200/60 dark:border-blue-500/20 px-4 py-2 backdrop-blur-md">
+        <div className="bg-[#EFE7D8]/90 dark:bg-[#171E30]/75 border-b border-[#C99646]/25 px-4 py-2 backdrop-blur-md">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs sm:text-sm">
-            <span className="text-blue-900 dark:text-blue-200 font-medium truncate">
+            <span className="text-[#4A3519] dark:text-[#F0DFBE] font-medium truncate">
               {t.pwaInstallTitle}
             </span>
             <button
               type="button"
               onClick={install}
-              className="btn-cinema inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-lg text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-cinema inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{t.installApp}</span>
@@ -594,13 +602,13 @@ export default function App() {
 
       {/* Auto-update banner when a new Service Worker version is ready */}
       {needRefresh && (
-        <div className="btn-cinema text-white px-4 py-2.5">
+        <div className="btn-cinema px-4 py-2.5">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs sm:text-sm">
             <span className="font-medium truncate">{t.updateStatusAvailable}</span>
             <button
               type="button"
               onClick={() => updateServiceWorker(true)}
-              className="min-h-[32px] px-3.5 rounded-lg bg-white text-blue-700 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-blue-50 active:scale-95 transition-all"
+              className="min-h-[32px] px-3.5 rounded-lg bg-[#FFFDF9] text-[#7F5318] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#F7EFE2] active:scale-95 transition-all"
             >
               {t.applyUpdateBtn}
             </button>
@@ -613,9 +621,9 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('converter')}
-          className="w-full bg-slate-900/95 dark:bg-blue-950/70 border-b border-white/[0.06] text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer hover:bg-slate-800 transition-colors"
+          className="w-full bg-[#1F1710]/95 dark:bg-[#172033]/95 border-b border-[#C99646]/25 text-[#FAF3E6] px-4 py-2 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 transition-opacity"
         >
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E5BC70]" />
           <span>{t.processingCount.replace('{count}', String(activeJobsCount))}</span>
         </button>
       )}
@@ -668,7 +676,7 @@ export default function App() {
       </main>
 
       {/* Mobile Fixed Bottom Tab Bar (Thumb-zone glass navigation) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/88 dark:bg-[#060910]/88 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.07] pb-safe">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/90 dark:bg-[#080C15]/90 backdrop-blur-xl border-t border-[#8A6028]/15 dark:border-[#DFB365]/15 pb-safe">
         <div className="grid grid-cols-4 h-16 items-center">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -680,12 +688,12 @@ export default function App() {
                 onClick={() => setActiveTab(item.id)}
                 className={`relative flex flex-col items-center justify-center min-h-[48px] transition-all active:scale-95 cursor-pointer ${
                   active
-                    ? 'text-blue-600 dark:text-sky-400'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'text-[#8E5F1E] dark:text-[#E5BC70]'
+                    : 'text-[#7A6957] dark:text-[#9E9586]'
                 }`}
               >
                 <span
-                  className={`absolute top-0 w-7 h-[2.5px] rounded-full bg-gradient-to-r from-blue-500 to-sky-400 transition-all duration-300 ${
+                  className={`absolute top-0 w-8 h-[2.5px] rounded-full bg-gradient-to-r from-[#9B6B25] via-[#DFB365] to-[#9B6B25] transition-all duration-300 ${
                     active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'
                   }`}
                 />
@@ -701,7 +709,7 @@ export default function App() {
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 backdrop-blur-md text-white px-3.5 py-2 text-xs font-medium shadow-xl animate-toast-in">
+        <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-700/95 backdrop-blur-md text-amber-50 px-3.5 py-2 text-xs font-medium shadow-xl animate-toast-in">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>{t.offlineNotice}</span>
         </div>
@@ -709,7 +717,7 @@ export default function App() {
 
       {/* Transient Toast */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-2xl bg-slate-900/95 dark:bg-white/95 backdrop-blur-md text-white dark:text-slate-900 border border-white/10 dark:border-slate-200 px-4 py-3 text-sm font-medium shadow-2xl animate-toast-in">
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-2xl bg-[#1F1710]/95 dark:bg-[#F7F1E4]/95 backdrop-blur-md text-[#FAF3E6] dark:text-[#1A130B] border border-[#C99646]/35 px-4 py-3 text-sm font-medium shadow-2xl animate-toast-in">
           {toast}
         </div>
       )}

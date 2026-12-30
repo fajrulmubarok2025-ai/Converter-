@@ -23,8 +23,8 @@ export default defineConfig(() => {
           short_name: 'KlipFoto',
           description:
             'Konverter video MP4/MKV, ekstraktor MP3, editor foto dengan undo/redo, notifikasi latar belakang, dan kirim cepat ke WhatsApp.',
-          theme_color: '#1344bb',
-          background_color: '#0b0e14',
+          theme_color: '#090E1C',
+          background_color: '#090E1C',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
@@ -53,6 +53,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globIgnores: ['android-icons/**'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [
             {

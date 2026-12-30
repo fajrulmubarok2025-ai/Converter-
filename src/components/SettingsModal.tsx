@@ -41,18 +41,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-[#0E131E]/95 border border-slate-200/80 dark:border-white/[0.08] p-6 space-y-6 shadow-2xl animate-modal-in"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9]/98 dark:bg-[#101522]/98 border border-[#8A6028]/20 dark:border-[#DFB365]/20 p-6 space-y-6 shadow-2xl animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="font-display text-xl font-bold text-[#1E1610] dark:text-[#FAF4E8]">
             {t.settingsTitle}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB] dark:hover:bg-white/[0.08] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -60,10 +60,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Theme selector */}
         <div className="space-y-2.5">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <div className="text-xs font-semibold text-[#685847] dark:text-[#A89F8F]">
             {t.themeLabel}
           </div>
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EFE8DB] dark:bg-white/[0.05]">
             {themeOptions.map((opt) => {
               const Icon = opt.icon;
               const active = themePref === opt.value;
@@ -74,8 +74,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onChangeTheme(opt.value)}
                   className={`flex items-center justify-center gap-1.5 min-h-[42px] rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-[#FFFDF9] dark:bg-[#192033] text-[#8E5F1E] dark:text-[#E5BC70] shadow-sm'
+                      : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#FAF4E8]'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -88,7 +88,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Language selector */}
         <div className="space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#685847] dark:text-[#A89F8F]">
             <Globe className="w-3.5 h-3.5" />
             <span>{t.languageLabel}</span>
           </div>
@@ -100,8 +100,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={() => onChangeLang(opt.code)}
                 className={`min-h-[44px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
                   lang === opt.code
-                    ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    ? 'border-[#C99646] bg-[#F5EBDA] dark:bg-[#C99646]/15 text-[#6F4A15] dark:text-[#F0CF8E]'
+                    : 'border-[#8A6028]/15 dark:border-white/[0.1] text-[#3B2E22] dark:text-[#E5DEC9] hover:bg-[#F5EFE3] dark:hover:bg-white/[0.06]'
                 }`}
               >
                 <div className="text-sm font-semibold">{opt.native}</div>
@@ -111,33 +111,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Background notification toggle */}
-        <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>{t.notificationsLabel}</span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {t.notificationDesc}
-              </p>
+        {/* Background notification toggle & one-tap test */}
+        <div className="space-y-2.5 pt-3 border-t border-[#8A6028]/12 dark:border-white/[0.08]">
+          <div>
+            <div className="text-sm font-semibold text-[#1E1610] dark:text-[#FAF4E8] flex items-center gap-1.5">
+              <Bell className="w-4 h-4 text-[#9A6B25] dark:text-[#E5BC70]" />
+              <span>{t.notificationsLabel}</span>
             </div>
+            <p className="text-xs text-[#685847] dark:text-[#A89F8F] mt-0.5">
+              {t.notificationDesc}
+            </p>
           </div>
           <button
             type="button"
             onClick={onEnableNotifications}
             disabled={notificationStatus === 'unsupported'}
-            className={`w-full min-h-[44px] rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+            className={`w-full min-h-[44px] rounded-xl text-sm font-semibold transition-all cursor-pointer active:scale-[0.98] ${
               notificationStatus === 'granted'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60'
+                ? 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100/70'
                 : notificationStatus === 'denied' || notificationStatus === 'iframe_blocked'
-                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60 hover:bg-amber-100/70 dark:hover:bg-amber-900/40'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white'
+                  ? 'bg-amber-50 dark:bg-amber-950/35 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:bg-amber-100/70'
+                  : 'btn-cinema'
             }`}
           >
             {notificationStatus === 'granted'
-              ? t.notificationsEnabled
+              ? `${t.notificationsEnabled} · Tes`
               : notificationStatus === 'iframe_blocked'
                 ? t.notificationsIframeBlocked
                 : notificationStatus === 'denied'
@@ -147,7 +145,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : t.notificationsEnable}
           </button>
           {(notificationStatus === 'denied' || notificationStatus === 'iframe_blocked' || notificationStatus === 'unsupported') && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-[#685847] dark:text-[#A89F8F]">
               {t.notifInAppFallbackBadge}
             </p>
           )}
@@ -156,7 +154,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          className="w-full min-h-[44px] rounded-xl border border-[#8A6028]/20 dark:border-white/[0.1] text-sm font-medium text-[#3B2E22] dark:text-[#E5DEC9] hover:bg-[#F5EFE3] dark:hover:bg-white/[0.06] cursor-pointer"
         >
           {t.close}
         </button>

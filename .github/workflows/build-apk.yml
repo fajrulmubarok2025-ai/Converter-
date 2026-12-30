@@ -63,40 +63,49 @@ jobs:
 
       - name: Apply KlipFoto Android launcher & notification icons
         run: |
-          if command -v convert >/dev/null 2>&1 && [ -f "public/pwa-512x512.png" ]; then
-            for PAIR in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
-              IFS=":" read -r DENSITY SIZE FG_SIZE <<< "$PAIR"
-              DIR="android/app/src/main/res/mipmap-${DENSITY}"
-              mkdir -p "$DIR"
-              convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
-              convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_round.png"
-              if [ -f "public/pwa-maskable-512x512.png" ]; then
-                convert public/pwa-maskable-512x512.png -resize "${FG_SIZE}x${FG_SIZE}" "$DIR/ic_launcher_foreground.png"
-              fi
-            done
-            mkdir -p android/app/src/main/res/values
-            cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
+          set -euo pipefail
+          test -d "public/android-icons" || { echo "::error::Missing public/android-icons directory!"; exit 1; }
+
+          # Remove Capacitor default placeholder icons (prevents blue X fallback on One UI / Android 8+)
+          rm -f android/app/src/main/res/mipmap-*/ic_launcher*.webp
+          rm -f android/app/src/main/res/drawable/ic_launcher_background.xml
+          rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+
+          for DENSITY in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            SRC_DIR="public/android-icons/mipmap-${DENSITY}"
+            DST_DIR="android/app/src/main/res/mipmap-${DENSITY}"
+            mkdir -p "$DST_DIR"
+            cp -f "${SRC_DIR}/ic_launcher.png" "${DST_DIR}/ic_launcher.png"
+            cp -f "${SRC_DIR}/ic_launcher_round.png" "${DST_DIR}/ic_launcher_round.png"
+            cp -f "${SRC_DIR}/ic_launcher_foreground.png" "${DST_DIR}/ic_launcher_foreground.png"
+            test -s "${DST_DIR}/ic_launcher.png"
+            test -s "${DST_DIR}/ic_launcher_foreground.png"
+          done
+
+          mkdir -p android/app/src/main/res/values
+          cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#040A20</color>
+              <color name="ic_launcher_background">#040A18</color>
           </resources>
           EOF
-            mkdir -p android/app/src/main/res/mipmap-anydpi-v26
-            cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml << 'EOF'
+
+          mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+          cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@color/ic_launcher_background"/>
               <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
           </adaptive-icon>
           EOF
-            cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml << 'EOF'
+          cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@color/ic_launcher_background"/>
               <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
           </adaptive-icon>
           EOF
-          fi
+          echo "Verified KlipFoto launcher icons installed for all densities."
 
           mkdir -p android/app/src/main/res/drawable
           cat > android/app/src/main/res/drawable/ic_stat_klipfoto.xml << 'EOF'

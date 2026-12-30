@@ -394,7 +394,7 @@ export async function showCompletionNotification(title: string, body: string): P
             body,
             channelId: 'klipfoto_done',
             smallIcon: 'ic_stat_klipfoto',
-            iconColor: '#2563EB',
+            iconColor: '#C89340',
             schedule: {at: new Date(Date.now() + 180)},
           },
         ],

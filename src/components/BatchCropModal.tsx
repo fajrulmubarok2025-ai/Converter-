@@ -117,18 +117,18 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-3xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-[#0E131E]/95 border border-slate-200/80 dark:border-white/[0.08] shadow-2xl overflow-hidden animate-modal-in"
+        className="w-full sm:max-w-3xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9]/97 dark:bg-[#0F1422]/97 border border-[#8A6028]/18 dark:border-[#DFB365]/18 shadow-2xl overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 border-b border-[#8A6028]/14 dark:border-[#DFB365]/14 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Crop className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <Crop className="w-5 h-5 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+              <h2 className="text-base font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
                 {t.batchCropModalTitle}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs text-[#685847] dark:text-[#A89F8F] truncate">
                 {t.cropVideoCount.replace('{count}', String(videoItems.length))} · {active.file.name}
               </p>
             </div>
@@ -137,7 +137,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB]/70 dark:hover:bg-[#1A2133] cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -160,22 +160,22 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                     onClick={() => setActiveIdx(idx)}
                     className={`flex items-center gap-2 p-1.5 pr-3 rounded-xl border shrink-0 transition-colors cursor-pointer ${
                       selected
-                        ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
-                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
                     }`}
                   >
-                    <div className="w-10 h-10 rounded-lg bg-slate-200 dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-lg bg-[#EFE8DB] dark:bg-[#1A2133] overflow-hidden flex items-center justify-center shrink-0">
                       {vid.thumbUrl ? (
                         <img src={vid.thumbUrl} alt="" className="w-full h-full object-cover" />
                       ) : (
-                        <Film className="w-4 h-4 text-slate-500" />
+                        <Film className="w-4 h-4 text-[#685847] dark:text-[#A89F8F]" />
                       )}
                     </div>
                     <div className="text-left max-w-[120px]">
-                      <div className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                      <div className="text-xs font-medium text-[#1E1610] dark:text-[#F6F0E4] truncate">
                         {vid.file.name}
                       </div>
-                      <div className="text-[11px] font-mono-num text-slate-500">
+                      <div className="text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F]">
                         {vid.width ? `${vid.width}×${vid.height}` : formatDuration(vid.duration)}
                         {hasTrim ? ' ✂' : ''}
                       </div>
@@ -188,7 +188,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
 
           {/* Ratio + Fit Mode Controls */}
           <div className="flex flex-col sm:flex-row gap-3">
-            <div className="flex-1 grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+            <div className="flex-1 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
               {RATIO_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
@@ -196,8 +196,8 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                   onClick={() => onChangeAspectRatio(opt.value)}
                   className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     aspectRatio === opt.value
-                      ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                      : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
                   }`}
                 >
                   {opt.value === 'original' ? t.cropRatioOriginal : opt.label}
@@ -206,14 +206,14 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
             </div>
 
             {aspectRatio !== 'original' && (
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 shrink-0">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C] shrink-0">
                 <button
                   type="button"
                   onClick={() => onChangeCropMode('fill')}
                   className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     cropMode === 'fill'
-                      ? 'bg-white dark:bg-[#131822] text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#1E1610] dark:text-[#F6F0E4] shadow-sm'
+                      : 'text-[#685847] dark:text-[#A89F8F]'
                   }`}
                 >
                   {t.cropModeFill}
@@ -223,8 +223,8 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                   onClick={() => onChangeCropMode('fit')}
                   className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     cropMode === 'fit'
-                      ? 'bg-white dark:bg-[#131822] text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
+                      ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#1E1610] dark:text-[#F6F0E4] shadow-sm'
+                      : 'text-[#685847] dark:text-[#A89F8F]'
                   }`}
                 >
                   {t.cropModeFit}
@@ -234,10 +234,10 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
           </div>
 
           {/* Interactive Crop Preview Stage */}
-          <div className="rounded-2xl bg-slate-950 p-4 flex flex-col items-center justify-center min-h-[240px]">
+          <div className="rounded-2xl bg-[#090D18] border border-[#DFB365]/15 p-4 flex flex-col items-center justify-center min-h-[240px]">
             {cropMode === 'fit' && aspectRatio !== 'original' ? (
               <div
-                className="relative bg-black rounded-lg overflow-hidden border border-slate-700 flex items-center justify-center max-h-[320px] w-full"
+                className="relative bg-black rounded-lg overflow-hidden border border-[#DFB365]/30 flex items-center justify-center max-h-[320px] w-full"
                 style={{
                   aspectRatio: `${geo.outW} / ${geo.outH}`,
                   maxWidth: `${Math.min(520, (300 * geo.outW) / geo.outH)}px`,
@@ -250,13 +250,13 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                     className="w-full h-full object-contain"
                   />
                 ) : (
-                  <Film className="w-12 h-12 text-slate-600" />
+                  <Film className="w-12 h-12 text-[#A89F8F]/50" />
                 )}
               </div>
             ) : (
               <div
                 ref={frameRef}
-                className="relative rounded-lg overflow-hidden select-none bg-slate-900"
+                className="relative rounded-lg overflow-hidden select-none bg-[#101522]"
                 style={{
                   aspectRatio: `${srcW} / ${srcH}`,
                   maxHeight: '320px',
@@ -274,7 +274,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
-                    <Film className="w-12 h-12 text-slate-600" />
+                    <Film className="w-12 h-12 text-[#A89F8F]/50" />
                   </div>
                 )}
 
@@ -284,7 +284,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}
                     onPointerCancel={handlePointerUp}
-                    className={`absolute border-2 border-blue-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.58)] touch-none ${
+                    className={`absolute border-2 border-[#E5BC70] shadow-[0_0_0_9999px_rgba(0,0,0,0.58)] touch-none ${
                       canDragCrop ? 'cursor-move' : 'cursor-default'
                     }`}
                     style={{
@@ -310,18 +310,18 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
               </div>
             )}
 
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-slate-400 font-mono-num">
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#A89F8F] font-mono-num">
               <span>
                 {srcW}×{srcH} → {geo.outW}×{geo.outH}
               </span>
-              {canDragCrop && <span className="font-sans text-blue-300">{t.batchCropModalHint}</span>}
+              {canDragCrop && <span className="font-sans text-[#E7C076]">{t.batchCropModalHint}</span>}
             </div>
           </div>
 
           {/* Quick Anchor Buttons + Apply to All */}
           {aspectRatio !== 'original' && cropMode === 'fill' && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
                 {[
                   {label: t.cropAnchorStart, val: 0},
                   {label: t.cropAnchorCenter, val: 0.5},
@@ -333,8 +333,8 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                     onClick={() => onUpdateItem(active.id, {cropOffsetX: pos.val, cropOffsetY: pos.val})}
                     className={`min-h-[36px] px-3 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
                       Math.abs(offsetX - pos.val) < 0.05 && Math.abs(offsetY - pos.val) < 0.05
-                        ? 'bg-white dark:bg-[#131822] text-blue-600 dark:text-blue-400 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
+                        ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                        : 'text-[#685847] dark:text-[#A89F8F]'
                     }`}
                   >
                     {pos.label}
@@ -346,7 +346,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                 <button
                   type="button"
                   onClick={() => onApplyFocusToAll(offsetX, offsetY)}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer hover:bg-blue-100/70 dark:hover:bg-blue-900/40"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8E5F1E]/35 dark:border-[#DFB365]/35 bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365] text-xs font-semibold cursor-pointer hover:bg-[#F3E7CE] dark:hover:bg-[#242C44]"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{t.applyCropAllBtn}</span>
@@ -357,21 +357,21 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
 
           {/* Duration Trim Section */}
           {duration > 0.5 && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-3">
+            <div className="rounded-xl border border-[#8A6028]/14 dark:border-[#DFB365]/14 bg-[#F7F2E8]/75 dark:bg-[#141A29]/80 p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  <Scissors className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4]">
+                  <Scissors className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
                   <span>{t.trimSectionTitle}</span>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="text-xs font-mono-num text-slate-600 dark:text-slate-300">
+                  <span className="text-xs font-mono-num text-[#685847] dark:text-[#C5BBA8]">
                     {formatDuration(trimStart)} – {formatDuration(trimEnd)} ({formatDuration(Math.max(0, trimEnd - trimStart))})
                   </span>
                   {(trimStart > 0.05 || trimEnd < duration - 0.15) && (
                     <button
                       type="button"
                       onClick={() => onUpdateItem(active.id, {trimStart: 0, trimEnd: duration})}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#8E5F1E] dark:text-[#DFB365] hover:underline cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>{t.trimResetBtn}</span>
@@ -382,7 +382,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between text-xs text-[#685847] dark:text-[#A89F8F]">
                     <span>{t.trimStartLabel}</span>
                     <span className="font-mono-num">{formatDuration(trimStart)}</span>
                   </div>
@@ -402,7 +402,7 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between text-xs text-[#685847] dark:text-[#A89F8F]">
                     <span>{t.trimEndLabel}</span>
                     <span className="font-mono-num">{formatDuration(trimEnd)}</span>
                   </div>
@@ -426,11 +426,11 @@ export const BatchCropModal: React.FC<BatchCropModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end shrink-0">
+        <div className="px-5 py-3.5 border-t border-[#8A6028]/14 dark:border-[#DFB365]/14 flex justify-end shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+            className="btn-cinema min-h-[42px] px-5 rounded-xl text-sm font-semibold cursor-pointer"
           >
             {t.close}
           </button>
