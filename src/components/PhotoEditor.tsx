@@ -6,11 +6,14 @@ import {
   FlipHorizontal,
   FlipVertical,
   Image as ImageIcon,
+  Layers,
   MessageCircle,
   Palette,
+  Plus,
   Redo2,
   RotateCcw,
   RotateCw,
+  ShieldOff,
   Sliders,
   Smile,
   Trash2,
@@ -19,13 +22,16 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  BlurRegion,
   CropRect,
   EditorLayer,
   FilterPresetId,
   HistoryRecord,
   PhotoEditState,
+  PhotoFrameId,
   StickerLayer,
   TextLayer,
+  WatermarkPosition,
 } from '../types';
 import type {TranslationKeys} from '../i18n';
 import {
@@ -35,22 +41,29 @@ import {
   DEFAULT_EDIT_STATE,
   FILTER_PRESETS,
   getRotatedBounds,
+  preloadWatermarkImage,
   renderPhotoToCanvas,
 } from '../utils/photoCanvas';
+import {loadWatermarkLogoDataUrl} from '../utils/logoLoader';
 import {
   formatBytes,
   saveToGalleryOrDownload,
   shareToWhatsApp,
   stripExtension,
 } from '../utils/mediaUtils';
+import {BatchPhotoModal} from './BatchPhotoModal';
 
 interface PhotoEditorProps {
   t: TranslationKeys;
-  onRecordHistory: (item: HistoryRecord) => void;
+  incomingFile?: {file: File; token: number} | null;
+  onConsumeIncomingFile?: () => void;
+  openBatchToken?: number | null;
+  onConsumeOpenBatch?: () => void;
+  onRecordHistory: (item: HistoryRecord, blob?: Blob) => void;
   onToast: (msg: string) => void;
 }
 
-type ToolTab = 'crop' | 'rotate' | 'filter' | 'adjust' | 'text' | 'sticker' | 'export';
+type ToolTab = 'crop' | 'rotate' | 'filter' | 'adjust' | 'sensor' | 'text' | 'sticker' | 'export';
 
 const SAMPLE_PHOTOS = [
   {
@@ -94,9 +107,19 @@ const ASPECT_RATIOS: {id: string; label: string; ratio: number | null}[] = [
 ];
 
 type ExportResId = 'original' | '4k' | 'fhd' | 'hd' | 'social' | 'compact';
+type TargetSizeId = 'auto' | '500k' | '1m' | '2m';
 
-export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onToast}) => {
+export const PhotoEditor: React.FC<PhotoEditorProps> = ({
+  t,
+  incomingFile,
+  onConsumeIncomingFile,
+  openBatchToken,
+  onConsumeOpenBatch,
+  onRecordHistory,
+  onToast,
+}) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -113,17 +136,25 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
 
   const [activeTool, setActiveTool] = useState<ToolTab>('filter');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [newText, setNewText] = useState('');
   const [exportRes, setExportRes] = useState<ExportResId>('original');
   const [exportFormat, setExportFormat] = useState<'image/jpeg' | 'image/png' | 'image/webp'>('image/jpeg');
   const [exportQuality, setExportQuality] = useState<number>(92);
+  const [targetSize, setTargetSize] = useState<TargetSizeId>('auto');
   const [isExporting, setIsExporting] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [wmRenderTick, setWmRenderTick] = useState(0);
+  const lastIncomingTokenRef = useRef<number | null>(null);
+  const lastBatchTokenRef = useRef<number | null>(null);
 
-  // Drag state for layers or crop box
+  // Drag state for layers, blur regions, or crop box
   const dragRef = useRef<{
-    kind: 'layer' | 'crop-move' | 'crop-nw' | 'crop-ne' | 'crop-sw' | 'crop-se';
+    kind: 'layer' | 'blur-move' | 'blur-resize' | 'crop-move' | 'crop-nw' | 'crop-ne' | 'crop-sw' | 'crop-se';
     layerId?: string;
+    blurId?: string;
+    origBlur?: BlurRegion;
     startX: number;
     startY: number;
     origLayerX?: number;
@@ -239,6 +270,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       setPast([]);
       setFuture([]);
       setSelectedLayerId(null);
+      setSelectedBlurId(null);
       setActiveTool('filter');
     };
     img.onerror = () => {
@@ -255,6 +287,15 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     loadPhotoUrl(url, file.name, file.size);
   };
 
+  useEffect(() => {
+    if (!incomingFile || lastIncomingTokenRef.current === incomingFile.token) return;
+    lastIncomingTokenRef.current = incomingFile.token;
+    const url = URL.createObjectURL(incomingFile.file);
+    loadPhotoUrl(url, incomingFile.file.name, incomingFile.file.size);
+    onConsumeIncomingFile?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingFile]);
+
   const handleSampleClick = async (sample: (typeof SAMPLE_PHOTOS)[number]) => {
     try {
       const res = await fetch(sample.url);
@@ -265,6 +306,26 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       loadPhotoUrl(sample.url, sample.fileName, 450_000);
     }
   };
+
+  useEffect(() => {
+    if (!openBatchToken || lastBatchTokenRef.current === openBatchToken) return;
+    lastBatchTokenRef.current = openBatchToken;
+    setBatchOpen(true);
+    onConsumeOpenBatch?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openBatchToken]);
+
+  useEffect(() => {
+    const dataUrl = present.watermark?.type === 'image' ? present.watermark.imageDataUrl : undefined;
+    if (!dataUrl) return;
+    let cancelled = false;
+    preloadWatermarkImage(dataUrl).then(() => {
+      if (!cancelled) setWmRenderTick((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [present.watermark?.type, present.watermark?.imageDataUrl]);
 
   // Re-render canvas on next animation frame whenever state/tool changes for smooth 60fps slider drags
   useEffect(() => {
@@ -278,11 +339,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
         skipCrop: activeTool === 'crop',
         skipLayers: activeTool === 'crop',
         selectedLayerId: activeTool === 'text' || activeTool === 'sticker' ? selectedLayerId : null,
+        selectedBlurId: activeTool === 'sensor' ? selectedBlurId : null,
         compareOriginal,
       });
     });
     return () => cancelAnimationFrame(rafId);
-  }, [photoSrc, present, activeTool, selectedLayerId, compareOriginal]);
+  }, [photoSrc, present, activeTool, selectedLayerId, selectedBlurId, compareOriginal, wmRenderTick]);
 
   // Apply crop aspect preset
   const applyAspectPreset = (presetId: string, ratio: number | null) => {
@@ -312,14 +374,51 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     commitState((prev) => ({...prev, aspectPreset: presetId, crop: {x, y, w, h}}));
   };
 
-  // Pointer drag handling for crop box and text/sticker layers
+  // Pointer drag handling for crop box, privacy blur boxes, and text/sticker layers
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activeTool !== 'text' && activeTool !== 'sticker') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
+
+    if (activeTool === 'sensor') {
+      const regions = present.blurRegions || [];
+      for (let i = regions.length - 1; i >= 0; i--) {
+        const reg = regions[i];
+        const nearCorner = Math.abs(nx - (reg.x + reg.w)) < 0.065 && Math.abs(ny - (reg.y + reg.h)) < 0.065;
+        if (nearCorner) {
+          setSelectedBlurId(reg.id);
+          canvas.setPointerCapture(e.pointerId);
+          dragRef.current = {
+            kind: 'blur-resize',
+            blurId: reg.id,
+            origBlur: {...reg},
+            startX: e.clientX,
+            startY: e.clientY,
+            snapshotBeforeDrag: structuredClone(present),
+          };
+          return;
+        }
+        if (nx >= reg.x && nx <= reg.x + reg.w && ny >= reg.y && ny <= reg.y + reg.h) {
+          setSelectedBlurId(reg.id);
+          canvas.setPointerCapture(e.pointerId);
+          dragRef.current = {
+            kind: 'blur-move',
+            blurId: reg.id,
+            origBlur: {...reg},
+            startX: e.clientX,
+            startY: e.clientY,
+            snapshotBeforeDrag: structuredClone(present),
+          };
+          return;
+        }
+      }
+      setSelectedBlurId(null);
+      return;
+    }
+
+    if (activeTool !== 'text' && activeTool !== 'sticker') return;
 
     // Hit-test layers from top to bottom
     for (let i = present.layers.length - 1; i >= 0; i--) {
@@ -344,12 +443,37 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (!drag || drag.kind !== 'layer' || !drag.layerId) return;
+    if (!drag) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dx = (e.clientX - drag.startX) / rect.width;
     const dy = (e.clientY - drag.startY) / rect.height;
+
+    if ((drag.kind === 'blur-move' || drag.kind === 'blur-resize') && drag.blurId && drag.origBlur) {
+      const orig = drag.origBlur;
+      updateLive((prev) => ({
+        ...prev,
+        blurRegions: (prev.blurRegions || []).map((r) => {
+          if (r.id !== drag.blurId) return r;
+          if (drag.kind === 'blur-move') {
+            return {
+              ...r,
+              x: Math.max(0, Math.min(1 - orig.w, orig.x + dx)),
+              y: Math.max(0, Math.min(1 - orig.h, orig.y + dy)),
+            };
+          }
+          return {
+            ...r,
+            w: Math.max(0.06, Math.min(1 - orig.x, orig.w + dx)),
+            h: Math.max(0.06, Math.min(1 - orig.y, orig.h + dy)),
+          };
+        }),
+      }));
+      return;
+    }
+
+    if (drag.kind !== 'layer' || !drag.layerId) return;
     const newX = Math.max(0.05, Math.min(0.95, (drag.origLayerX ?? 0.5) + dx));
     const newY = Math.max(0.05, Math.min(0.95, (drag.origLayerY ?? 0.5) + dy));
 
@@ -385,7 +509,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
 
   const moveCropDrag = (e: React.PointerEvent) => {
     const drag = dragRef.current;
-    if (!drag || !drag.origCrop || drag.kind === 'layer') return;
+    if (!drag || !drag.origCrop || drag.kind === 'layer' || drag.kind === 'blur-move' || drag.kind === 'blur-resize') return;
     const container = canvasContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -479,6 +603,59 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     setSelectedLayerId(null);
   };
 
+  const addBlurRegion = () => {
+    const id = `blur_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const region: BlurRegion = {
+      id,
+      x: 0.32,
+      y: 0.32,
+      w: 0.36,
+      h: 0.24,
+      mode: 'blur',
+      strength: 70,
+    };
+    commitState((prev) => ({...prev, blurRegions: [...(prev.blurRegions || []), region]}));
+    setSelectedBlurId(id);
+  };
+
+  const selectedBlur: BlurRegion | undefined = (present.blurRegions || []).find(
+    (r) => r.id === selectedBlurId,
+  );
+
+  const deleteSelectedBlur = () => {
+    if (!selectedBlurId) return;
+    commitState((prev) => ({
+      ...prev,
+      blurRegions: (prev.blurRegions || []).filter((r) => r.id !== selectedBlurId),
+    }));
+    setSelectedBlurId(null);
+  };
+
+  const handleWatermarkLogoChange = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    const loaded = await loadWatermarkLogoDataUrl(file);
+    if (loaded.ok === false) {
+      onToast(loaded.error === 'too_large' ? t.wmLogoTooLarge : t.wmLogoInvalid);
+      return;
+    }
+    await preloadWatermarkImage(loaded.dataUrl);
+    commitState((prev) => ({
+      ...prev,
+      watermark: {
+        enabled: true,
+        type: 'image',
+        text: prev.watermark?.text || 'KlipFoto',
+        imageDataUrl: loaded.dataUrl,
+        imageScale: prev.watermark?.imageScale ?? 0.16,
+        position: prev.watermark?.position || 'bottom-right',
+        opacity: prev.watermark?.opacity ?? 0.85,
+      },
+    }));
+    setWmRenderTick((n) => n + 1);
+    onToast(t.wmLogoLoaded);
+  };
+
   const getMaxEdge = (res: ExportResId): number | null => {
     switch (res) {
       case 'original':
@@ -500,34 +677,93 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     const img = imageRef.current;
     if (!img) throw new Error('No image loaded');
 
-    const offscreen = document.createElement('canvas');
-    const maxEdge = getMaxEdge(exportRes);
-    renderPhotoToCanvas(img, present, offscreen, {maxEdge});
+    const targetBytes =
+      targetSize === '500k'
+        ? 500 * 1024
+        : targetSize === '1m'
+          ? 1024 * 1024
+          : targetSize === '2m'
+            ? 2 * 1024 * 1024
+            : null;
 
-    const outDims = `${offscreen.width} × ${offscreen.height}`;
-    const q = exportFormat === 'image/png' ? undefined : exportQuality / 100;
-
-    let blob: Blob;
-    try {
-      blob = await new Promise<Blob>((resolve, reject) => {
-        offscreen.toBlob(
+    const canvasToBlob = (
+      canvas: HTMLCanvasElement,
+      mime: string,
+      quality?: number,
+    ): Promise<Blob> =>
+      new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
           (b) => (b && b.size > 0 ? resolve(b) : reject(new Error('Failed to export image'))),
-          exportFormat,
-          q,
+          mime,
+          quality,
         );
       });
-    } finally {
-      // Immediately release backing bitmap memory on mobile
-      offscreen.width = 0;
-      offscreen.height = 0;
+
+    // When a target file size cap is chosen and PNG is active, switch encoder to JPEG so compression works reliably
+    const effectiveFormat =
+      targetBytes && exportFormat === 'image/png' ? 'image/jpeg' : exportFormat;
+
+    const maxEdgeBase = getMaxEdge(exportRes);
+    const scaleTries = targetBytes ? [1, 0.85, 0.7, 0.55] : [1];
+    let finalBlob: Blob | null = null;
+    let outDims = '';
+
+    for (const edgeFactor of scaleTries) {
+      const offscreen = document.createElement('canvas');
+      const scaledEdge = maxEdgeBase
+        ? Math.round(maxEdgeBase * edgeFactor)
+        : edgeFactor < 1
+          ? Math.round(Math.max(photoNaturalSize.w, photoNaturalSize.h) * edgeFactor)
+          : null;
+      renderPhotoToCanvas(img, present, offscreen, {maxEdge: scaledEdge});
+      outDims = `${offscreen.width} × ${offscreen.height}`;
+
+      try {
+        if (!targetBytes) {
+          const q = effectiveFormat === 'image/png' ? undefined : exportQuality / 100;
+          finalBlob = await canvasToBlob(offscreen, effectiveFormat, q);
+          break;
+        }
+
+        // Fast binary search on JPEG/WebP quality
+        const initialQ = Math.min(0.92, exportQuality / 100);
+        let candidate = await canvasToBlob(offscreen, effectiveFormat, initialQ);
+        if (candidate.size <= targetBytes) {
+          finalBlob = candidate;
+          break;
+        }
+
+        let low = 0.25;
+        let high = initialQ;
+        let bestFit: Blob | null = null;
+        for (let step = 0; step < 5; step++) {
+          const mid = (low + high) / 2;
+          const trial = await canvasToBlob(offscreen, effectiveFormat, mid);
+          if (trial.size <= targetBytes) {
+            bestFit = trial;
+            low = mid;
+          } else {
+            high = mid;
+          }
+          candidate = trial;
+        }
+
+        finalBlob = bestFit || candidate;
+        if (bestFit) break;
+      } finally {
+        offscreen.width = 0;
+        offscreen.height = 0;
+      }
     }
 
+    if (!finalBlob) throw new Error('Failed to export image');
+
     const actualExt =
-      blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+      finalBlob.type === 'image/png' ? 'png' : finalBlob.type === 'image/webp' ? 'webp' : 'jpg';
     const fileName = `${stripExtension(photoName)}-edited.${actualExt}`;
 
     return {
-      blob,
+      blob: finalBlob,
       fileName,
       dims: outDims,
     };
@@ -538,17 +774,20 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     try {
       const {blob, fileName, dims} = await renderExportBlob();
       const result = await saveToGalleryOrDownload(blob, fileName);
-      onRecordHistory({
-        id: `photo_${Date.now()}`,
-        kind: 'photo',
-        originalName: photoName,
-        outputName: fileName,
-        format: fileName.split('.').pop()?.toUpperCase() || 'JPG',
-        originalSize: originalFileSize || blob.size,
-        outputSize: blob.size,
-        dimensions: dims,
-        timestamp: Date.now(),
-      });
+      onRecordHistory(
+        {
+          id: `photo_${Date.now()}`,
+          kind: 'photo',
+          originalName: photoName,
+          outputName: fileName,
+          format: fileName.split('.').pop()?.toUpperCase() || 'JPG',
+          originalSize: originalFileSize || blob.size,
+          outputSize: blob.size,
+          dimensions: dims,
+          timestamp: Date.now(),
+        },
+        blob,
+      );
       if (result === 'downloaded') {
         onToast(t.gallerySavedToast);
       }
@@ -565,17 +804,20 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       const {blob, fileName, dims} = await renderExportBlob();
       const caption = t.waPhotoTemplate.replace('{dim}', dims);
       const mode = await shareToWhatsApp(blob, fileName, caption);
-      onRecordHistory({
-        id: `photo_${Date.now()}`,
-        kind: 'photo',
-        originalName: photoName,
-        outputName: fileName,
-        format: fileName.split('.').pop()?.toUpperCase() || 'JPG',
-        originalSize: originalFileSize || blob.size,
-        outputSize: blob.size,
-        dimensions: dims,
-        timestamp: Date.now(),
-      });
+      onRecordHistory(
+        {
+          id: `photo_${Date.now()}`,
+          kind: 'photo',
+          originalName: photoName,
+          outputName: fileName,
+          format: fileName.split('.').pop()?.toUpperCase() || 'JPG',
+          originalSize: originalFileSize || blob.size,
+          outputSize: blob.size,
+          dimensions: dims,
+          timestamp: Date.now(),
+        },
+        blob,
+      );
       if (mode === 'link') {
         onToast(t.waShareNote);
       }
@@ -619,6 +861,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     {id: 'rotate', label: t.toolRotate, icon: RotateCw},
     {id: 'filter', label: t.toolFilter, icon: Palette},
     {id: 'adjust', label: t.toolAdjust, icon: Sliders},
+    {id: 'sensor', label: t.toolSensor, icon: ShieldOff},
     {id: 'text', label: t.toolText, icon: Type},
     {id: 'sticker', label: t.toolSticker, icon: Smile},
     {id: 'export', label: t.toolExport, icon: Download},
@@ -673,14 +916,24 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
           <p className="mt-1.5 text-sm text-[#685847] dark:text-[#A89F8F]">
             {t.uploadPhotoHint}
           </p>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>{t.choosePhotoBtn}</span>
-          </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="btn-cinema inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{t.choosePhotoBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FFFDF9] dark:bg-[#141A29] text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336] transition-colors cursor-pointer"
+            >
+              <Layers className="w-4 h-4" />
+              <span>{t.batchPhotoBtn}</span>
+            </button>
+          </div>
 
           {/* Sample photos */}
           <div className="mt-10 pt-8 border-t border-[#8A6028]/12 dark:border-[#DFB365]/12">
@@ -711,6 +964,27 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             </div>
           </div>
         </div>
+
+        <BatchPhotoModal
+          open={batchOpen}
+          onClose={() => setBatchOpen(false)}
+          t={t}
+          editState={present}
+          exportFormat={exportFormat}
+          exportQuality={exportQuality}
+          maxEdge={getMaxEdge(exportRes)}
+          targetBytes={
+            targetSize === '500k'
+              ? 500 * 1024
+              : targetSize === '1m'
+                ? 1024 * 1024
+                : targetSize === '2m'
+                  ? 2 * 1024 * 1024
+                  : null
+          }
+          onRecordHistory={onRecordHistory}
+          onToast={onToast}
+        />
       </div>
     );
   }
@@ -779,12 +1053,22 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
               onClick={() => {
                 commitState(() => structuredClone(DEFAULT_EDIT_STATE));
                 setSelectedLayerId(null);
+                setSelectedBlurId(null);
               }}
               className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
             >
               <span>{t.resetAllEdits}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setBatchOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FBF4E6] dark:bg-[#192136] text-xs sm:text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4" />
+            <span className="hidden sm:inline">{t.batchPhotoBtn}</span>
+          </button>
         </div>
 
         {/* Quick Export & WhatsApp actions */}
@@ -825,7 +1109,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
               className={`block max-w-full max-h-[60vh] w-auto h-auto touch-none ${
-                activeTool === 'text' || activeTool === 'sticker' ? 'cursor-move' : 'cursor-default'
+                activeTool === 'text' || activeTool === 'sticker' || activeTool === 'sensor' ? 'cursor-move' : 'cursor-default'
               }`}
             />
 
@@ -898,6 +1182,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-sans">{t.dragLayerHint}</span>
+              </>
+            )}
+            {activeTool === 'sensor' && (present.blurRegions?.length || 0) > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-sans">{t.sensorDragHint}</span>
               </>
             )}
           </div>
@@ -1169,6 +1459,125 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                 >
                   {t.resetAdjust}
                 </button>
+              </div>
+            )}
+
+            {/* PRIVACY SENSOR / BLUR */}
+            {activeTool === 'sensor' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {t.sensorTitle}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addBlurRegion}
+                    className="btn-cinema inline-flex items-center gap-1 min-h-[34px] px-3 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t.sensorAddBtn.replace(/^\+\s*/, '')}</span>
+                  </button>
+                </div>
+
+                {(present.blurRegions?.length || 0) === 0 ? (
+                  <p className="text-xs leading-relaxed text-[#685847] dark:text-[#A89F8F] rounded-xl bg-[#F7F1E5] dark:bg-[#151C2E] p-3">
+                    {t.sensorEmpty}
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(present.blurRegions || []).map((reg, idx) => (
+                        <button
+                          key={reg.id}
+                          type="button"
+                          onClick={() => setSelectedBlurId(reg.id)}
+                          className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            selectedBlurId === reg.id
+                              ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                              : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          #{idx + 1} · {reg.mode === 'pixelate' ? t.sensorModePixel : t.sensorModeBlur}
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedBlur && (
+                      <div className="space-y-3 pt-3 border-t border-[#8A6028]/14 dark:border-[#DFB365]/12">
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                          {(['blur', 'pixelate'] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() =>
+                                commitState((prev) => ({
+                                  ...prev,
+                                  blurRegions: (prev.blurRegions || []).map((r) =>
+                                    r.id === selectedBlur.id ? {...r, mode: m} : r,
+                                  ),
+                                }))
+                              }
+                              className={`min-h-[34px] rounded-lg text-xs font-semibold cursor-pointer ${
+                                selectedBlur.mode === m
+                                  ? 'bg-white dark:bg-[#131822] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {m === 'blur' ? t.sensorModeBlur : t.sensorModePixel}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between text-xs">
+                            <span className="text-slate-600 dark:text-slate-300">{t.sensorStrength}</span>
+                            <span className="font-mono-num text-slate-500">{selectedBlur.strength}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={15}
+                            max={100}
+                            value={selectedBlur.strength}
+                            onPointerDown={() => {
+                              sliderSnapRef.current = structuredClone(present);
+                            }}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              updateLive((prev) => ({
+                                ...prev,
+                                blurRegions: (prev.blurRegions || []).map((r) =>
+                                  r.id === selectedBlur.id ? {...r, strength: val} : r,
+                                ),
+                              }));
+                            }}
+                            onPointerUp={() => {
+                              if (sliderSnapRef.current) {
+                                pushSnapshot(sliderSnapRef.current);
+                                sliderSnapRef.current = null;
+                              }
+                            }}
+                            onPointerCancel={() => {
+                              if (sliderSnapRef.current) {
+                                pushSnapshot(sliderSnapRef.current);
+                                sliderSnapRef.current = null;
+                              }
+                            }}
+                            className="studio-slider"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={deleteSelectedBlur}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t.sensorDeleteBtn}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1542,6 +1951,226 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             {/* EXPORT */}
             {activeTool === 'export' && (
               <div className="space-y-5">
+                {/* Ready-made Frames */}
+                <div className="space-y-2.5">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {t.photoFrameLabel}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        {id: 'none', label: t.frameNone},
+                        {id: 'batik_gold', label: t.frameBatikGold},
+                        {id: 'polaroid', label: t.framePolaroid},
+                        {id: 'minimal', label: t.frameMinimal},
+                        {id: 'story', label: t.frameStory},
+                      ] as {id: PhotoFrameId; label: string}[]
+                    ).map((fr) => (
+                      <button
+                        key={fr.id}
+                        type="button"
+                        onClick={() => commitState((prev) => ({...prev, frame: fr.id}))}
+                        className={`min-h-[38px] px-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                          (present.frame || 'none') === fr.id
+                            ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                            : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-slate-700 dark:text-slate-300 hover:bg-[#EFE8DB]/50 dark:hover:bg-[#171E2E]'
+                        }`}
+                      >
+                        {fr.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Lightweight Watermark */}
+                <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 p-3 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitState((prev) => ({
+                        ...prev,
+                        watermark: {
+                          enabled: !(prev.watermark?.enabled),
+                          text: prev.watermark?.text || 'KlipFoto',
+                          position: prev.watermark?.position || 'bottom-right',
+                          opacity: prev.watermark?.opacity ?? 0.8,
+                        },
+                      }))
+                    }
+                    className="w-full flex items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 cursor-pointer"
+                  >
+                    <span>{t.wmTitle}</span>
+                    <span
+                      className={`w-9 h-5 rounded-full transition-colors relative shrink-0 ${
+                        present.watermark?.enabled
+                          ? 'bg-[#8E5F1E] dark:bg-[#DFB365]'
+                          : 'bg-[#D8CCB7] dark:bg-[#2D354A]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          present.watermark?.enabled ? 'left-4.5' : 'left-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {present.watermark?.enabled && (
+                    <div className="space-y-2.5">
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/png,image/webp,image/jpeg"
+                        className="sr-only"
+                        onChange={(e) => {
+                          handleWatermarkLogoChange(e.target.files).catch(() => {});
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                        {(['text', 'image'] as const).map((wmType) => (
+                          <button
+                            key={wmType}
+                            type="button"
+                            onClick={() =>
+                              commitState((prev) => ({
+                                ...prev,
+                                watermark: {
+                                  ...(prev.watermark || {
+                                    enabled: true,
+                                    text: 'KlipFoto',
+                                    position: 'bottom-right',
+                                    opacity: 0.85,
+                                  }),
+                                  type: wmType,
+                                },
+                              }))
+                            }
+                            className={`min-h-[30px] rounded-md text-[11px] font-semibold cursor-pointer ${
+                              (present.watermark?.type || 'text') === wmType
+                                ? 'bg-white dark:bg-[#131822] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {wmType === 'text' ? t.wmTypeText : t.wmTypeLogo}
+                          </button>
+                        ))}
+                      </div>
+
+                      {(present.watermark?.type || 'text') === 'text' ? (
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={present.watermark.text}
+                          onChange={(e) =>
+                            updateLive((prev) => ({
+                              ...prev,
+                              watermark: {
+                                ...(prev.watermark || {
+                                  enabled: true,
+                                  type: 'text',
+                                  text: 'KlipFoto',
+                                  position: 'bottom-right',
+                                  opacity: 0.8,
+                                }),
+                                text: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={t.wmPlaceholder}
+                          className="w-full min-h-[36px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0D1320] text-xs text-slate-900 dark:text-slate-100"
+                        />
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => logoInputRef.current?.click()}
+                              className="flex-1 min-h-[36px] px-3 rounded-lg border border-dashed border-[#8A6028]/30 dark:border-[#DFB365]/30 text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F7F1E5] dark:hover:bg-[#182034] cursor-pointer"
+                            >
+                              {t.wmLogoPick}
+                            </button>
+                            {present.watermark.imageDataUrl && (
+                              <img
+                                src={present.watermark.imageDataUrl}
+                                alt="Logo"
+                                className="w-9 h-9 rounded-lg object-contain border border-[#8A6028]/20 bg-white/80 dark:bg-black/40 p-0.5 shrink-0"
+                              />
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                              <span className="text-slate-600 dark:text-slate-400">{t.wmLogoScale}</span>
+                              <span className="font-mono-num text-slate-500">
+                                {Math.round((present.watermark.imageScale ?? 0.16) * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={8}
+                              max={35}
+                              value={Math.round((present.watermark.imageScale ?? 0.16) * 100)}
+                              onChange={(e) => {
+                                const scale = Number(e.target.value) / 100;
+                                updateLive((prev) => ({
+                                  ...prev,
+                                  watermark: {
+                                    ...(prev.watermark || {
+                                      enabled: true,
+                                      type: 'image',
+                                      text: 'KlipFoto',
+                                      position: 'bottom-right',
+                                      opacity: 0.85,
+                                    }),
+                                    imageScale: scale,
+                                  },
+                                }));
+                              }}
+                              className="studio-slider"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            {id: 'top-left', label: t.wmPosTL},
+                            {id: 'top-right', label: t.wmPosTR},
+                            {id: 'bottom-left', label: t.wmPosBL},
+                            {id: 'bottom-right', label: t.wmPosBR},
+                          ] as {id: WatermarkPosition; label: string}[]
+                        ).map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            onClick={() =>
+                              commitState((prev) => ({
+                                ...prev,
+                                watermark: {
+                                  ...(prev.watermark || {
+                                    enabled: true,
+                                    text: 'KlipFoto',
+                                    position: 'bottom-right',
+                                    opacity: 0.8,
+                                  }),
+                                  position: pos.id,
+                                },
+                              }))
+                            }
+                            className={`min-h-[30px] rounded-lg text-[11px] font-medium border cursor-pointer ${
+                              present.watermark?.position === pos.id
+                                ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                                : 'border-[#8A6028]/14 dark:border-[#DFB365]/12 text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="space-y-2.5">
                   <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {t.exportResolution}
@@ -1564,6 +2193,35 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                         <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                           {opt.sub}
                         </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {t.exportTargetSize}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    {(
+                      [
+                        {id: 'auto', label: t.targetAuto},
+                        {id: '500k', label: t.target500k},
+                        {id: '1m', label: t.target1m},
+                        {id: '2m', label: t.target2m},
+                      ] as {id: TargetSizeId; label: string}[]
+                    ).map((sz) => (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => setTargetSize(sz.id)}
+                        className={`min-h-[36px] rounded-lg text-[11px] font-semibold font-mono-num cursor-pointer ${
+                          targetSize === sz.id
+                            ? 'bg-white dark:bg-[#131822] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {sz.label}
                       </button>
                     ))}
                   </div>
@@ -1656,6 +2314,27 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
           </div>
         </div>
       </div>
+
+      <BatchPhotoModal
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        t={t}
+        editState={present}
+        exportFormat={exportFormat}
+        exportQuality={exportQuality}
+        maxEdge={getMaxEdge(exportRes)}
+        targetBytes={
+          targetSize === '500k'
+            ? 500 * 1024
+            : targetSize === '1m'
+              ? 1024 * 1024
+              : targetSize === '2m'
+                ? 2 * 1024 * 1024
+                : null
+        }
+        onRecordHistory={onRecordHistory}
+        onToast={onToast}
+      />
     </div>
   );
 };

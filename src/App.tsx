@@ -10,6 +10,7 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  Link2,
   Loader2,
   RefreshCw,
   Settings,
@@ -28,11 +29,13 @@ import type {
   ResolutionOption,
   SelectedVideoItem,
   SpeedOption,
+  WatermarkConfig,
 } from './types';
+import {saveHistoryBlob} from './utils/historyStore';
 import {translations} from './i18n';
 import {useTheme} from './hooks/useTheme';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
-import {runMediaConversion} from './utils/converterEngine';
+import {mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
 import {
   getNotificationStatus,
   getNotificationStatusAsync,
@@ -43,6 +46,7 @@ import {
   type NotificationStatus,
 } from './utils/mediaUtils';
 import {VideoConverter} from './components/VideoConverter';
+import {LinkDownloader} from './components/LinkDownloader';
 import {PhotoEditor} from './components/PhotoEditor';
 import {HistoryView} from './components/HistoryView';
 import {UpdatesHub} from './components/UpdatesHub';
@@ -67,12 +71,53 @@ function detectInitialLang(): LanguageCode {
   return 'id';
 }
 
+function extractSharedHttpUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const candidates = [params.get('url'), params.get('text'), params.get('title')].filter(
+      (v): v is string => Boolean(v && v.trim()),
+    );
+    for (const raw of candidates) {
+      const match = raw.match(/https?:\/\/[^\s<>"{}|\\^`]+/i);
+      if (match?.[0]) {
+        const parsed = new URL(match[0]);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.toString();
+        }
+      }
+    }
+  } catch {
+    // ignore malformed URL params
+  }
+  return null;
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>('converter');
+  const [sharedUrl, setSharedUrl] = useState<string | null>(() => extractSharedHttpUrl());
+  const [activeTab, setActiveTab] = useState<AppTab>(() =>
+    extractSharedHttpUrl() ? 'downloader' : 'converter',
+  );
+  const [incomingConverterFile, setIncomingConverterFile] = useState<{
+    file: File;
+    token: number;
+  } | null>(null);
+  const [incomingPhotoFile, setIncomingPhotoFile] = useState<{
+    file: File;
+    token: number;
+  } | null>(null);
+  const [openBatchPhotoToken, setOpenBatchPhotoToken] = useState<number | null>(null);
+  const [focusAudioToken, setFocusAudioToken] = useState<number | null>(null);
   const [lang, setLang] = useState<LanguageCode>(detectInitialLang);
   const {preference: themePref, setPreference: setThemePref} = useTheme();
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
   const isOnline = useOnlineStatus();
+
+  useEffect(() => {
+    if (sharedUrl && typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [sharedUrl]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notifHelpOpen, setNotifHelpOpen] = useState(false);
@@ -111,6 +156,9 @@ export default function App() {
     };
   }, []);
   const queueFilesRef = useRef<Map<string, File>>(new Map());
+  const queueSubtitlesRef = useRef<Map<string, File>>(new Map());
+  const queueMergeFilesRef = useRef<Map<string, File[]>>(new Map());
+  const queueOutputBasesRef = useRef<Map<string, string>>(new Map());
   const processingRef = useRef(false);
   const langRef = useRef<LanguageCode>(lang);
   useEffect(() => {
@@ -170,8 +218,32 @@ export default function App() {
     }
   }, [history]);
 
-  const recordHistory = useCallback((item: HistoryRecord) => {
+  const recordHistory = useCallback((item: HistoryRecord, blob?: Blob) => {
     setHistory((prev) => [item, ...prev.slice(0, 59)]);
+    if (blob && blob.size > 0) {
+      saveHistoryBlob(item.id, blob)
+        .then((saved) => {
+          if (!saved) return;
+          setHistory((prev) =>
+            prev.map((rec) =>
+              rec.id === item.id
+                ? {...rec, hasBlob: true, mimeType: blob.type || rec.mimeType}
+                : rec,
+            ),
+          );
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const handleSendToConverter = useCallback((file: File) => {
+    setIncomingConverterFile({file, token: Date.now()});
+    setActiveTab('converter');
+  }, []);
+
+  const handleSendFrameToPhoto = useCallback((file: File) => {
+    setIncomingPhotoFile({file, token: Date.now()});
+    setActiveTab('photo');
   }, []);
 
   // Sync notification permission automatically (supports both native Android Capacitor & Web browsers)
@@ -303,8 +375,11 @@ export default function App() {
 
         if (!nextJob) break;
         const jobId = nextJob.id;
+        const mergeFiles = queueMergeFilesRef.current.get(jobId);
         const file = queueFilesRef.current.get(jobId);
-        if (!file) {
+        const subtitleFile = queueSubtitlesRef.current.get(jobId);
+        const outputBaseName = queueOutputBasesRef.current.get(jobId);
+        if (!mergeFiles && !file) {
           setJobs((current) =>
             current.map((j) =>
               j.id === jobId ? {...j, status: 'error', errorMessage: 'Missing source file'} : j,
@@ -316,39 +391,53 @@ export default function App() {
         try {
           let lastPct = -1;
           let lastUpdateTs = 0;
-          const result = await runMediaConversion({
-            file,
-            outputFormat: nextJob.outputFormat,
-            compression: nextJob.compression,
-            resolution: nextJob.resolution,
-            audioBitrate: nextJob.audioBitrate,
-            muteAudio: nextJob.muteAudio,
-            aspectRatio: nextJob.aspectRatio,
-            cropMode: nextJob.cropMode,
-            cropOffsetX: nextJob.cropOffsetX,
-            cropOffsetY: nextJob.cropOffsetY,
-            trimStart: nextJob.trimStart,
-            trimEnd: nextJob.trimEnd,
-            speed: nextJob.speed,
-            srcWidth: nextJob.srcWidth,
-            srcHeight: nextJob.srcHeight,
-            onStatus: (status) => {
-              setJobs((current) =>
-                current.map((j) => (j.id === jobId ? {...j, status} : j)),
-              );
-            },
-            onProgress: (progress) => {
-              const now = Date.now();
-              const rounded = Math.round(progress);
-              if (rounded === lastPct) return;
-              if (rounded < 100 && now - lastUpdateTs < 120) return;
-              lastPct = rounded;
-              lastUpdateTs = now;
-              setJobs((current) =>
-                current.map((j) => (j.id === jobId ? {...j, progress: rounded} : j)),
-              );
-            },
-          });
+          const onStatus = (status: 'loading_engine' | 'converting') => {
+            setJobs((current) =>
+              current.map((j) => (j.id === jobId ? {...j, status} : j)),
+            );
+          };
+          const onProgress = (progress: number) => {
+            const now = Date.now();
+            const rounded = Math.round(progress);
+            if (rounded === lastPct) return;
+            if (rounded < 100 && now - lastUpdateTs < 120) return;
+            lastPct = rounded;
+            lastUpdateTs = now;
+            setJobs((current) =>
+              current.map((j) => (j.id === jobId ? {...j, progress: rounded} : j)),
+            );
+          };
+
+          const result = mergeFiles
+            ? await mergeVideosToMp4(mergeFiles, {
+                resolution: nextJob.resolution,
+                compression: nextJob.compression,
+                muteAudio: nextJob.muteAudio,
+                onStatus,
+                onProgress,
+              })
+            : await runMediaConversion({
+                file: file!,
+                outputBaseName,
+                outputFormat: nextJob.outputFormat,
+                compression: nextJob.compression,
+                resolution: nextJob.resolution,
+                audioBitrate: nextJob.audioBitrate,
+                muteAudio: nextJob.muteAudio,
+                aspectRatio: nextJob.aspectRatio,
+                cropMode: nextJob.cropMode,
+                cropOffsetX: nextJob.cropOffsetX,
+                cropOffsetY: nextJob.cropOffsetY,
+                trimStart: nextJob.trimStart,
+                trimEnd: nextJob.trimEnd,
+                speed: nextJob.speed,
+                watermark: nextJob.watermark,
+                subtitleFile,
+                srcWidth: nextJob.srcWidth,
+                srcHeight: nextJob.srcHeight,
+                onStatus,
+                onProgress,
+              });
 
           const outputUrl = URL.createObjectURL(result.blob);
           setJobs((current) =>
@@ -370,16 +459,26 @@ export default function App() {
             ),
           );
 
-          recordHistory({
-            id: jobId,
-            kind: result.actualFormat === 'mp3' ? 'audio' : 'video',
-            originalName: file.name,
-            outputName: result.outputFileName,
-            format: result.actualFormat.toUpperCase(),
-            originalSize: file.size,
-            outputSize: result.blob.size,
-            timestamp: Date.now(),
-          });
+          const origName = mergeFiles
+            ? `${mergeFiles.length} video`
+            : file?.name || nextJob.fileName;
+          const origSize = mergeFiles
+            ? mergeFiles.reduce((sum, f) => sum + f.size, 0)
+            : file?.size || nextJob.sourceSize;
+
+          recordHistory(
+            {
+              id: jobId,
+              kind: result.actualFormat === 'mp3' ? 'audio' : result.actualFormat === 'gif' ? 'photo' : 'video',
+              originalName: origName,
+              outputName: result.outputFileName,
+              format: result.actualFormat.toUpperCase(),
+              originalSize: origSize,
+              outputSize: result.blob.size,
+              timestamp: Date.now(),
+            },
+            result.blob,
+          );
 
           // Send OS/Android notification bar alert when conversion finishes, with in-app/chime/title fallback
           const activeT = translations[langRef.current];
@@ -407,6 +506,9 @@ export default function App() {
           );
         } finally {
           queueFilesRef.current.delete(jobId);
+          queueSubtitlesRef.current.delete(jobId);
+          queueMergeFilesRef.current.delete(jobId);
+          queueOutputBasesRef.current.delete(jobId);
         }
       }
     } finally {
@@ -429,18 +531,28 @@ export default function App() {
         cropOffsetX: number;
         cropOffsetY: number;
         speed: SpeedOption;
+        watermark?: WatermarkConfig;
+        subtitleFile?: File;
+        outputBaseNames?: Record<string, string>;
       },
     ) => {
       const newJobs: ConversionJob[] = items.map((item, idx) => {
         const id = `job_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
         queueFilesRef.current.set(id, item.file);
+        if (options.subtitleFile) {
+          queueSubtitlesRef.current.set(id, options.subtitleFile);
+        }
+        const customBase = options.outputBaseNames?.[item.id];
+        if (customBase) {
+          queueOutputBasesRef.current.set(id, customBase);
+        }
         return {
           id,
           fileName: item.file.name,
           sourceSize: item.file.size,
           sourceType: item.file.type,
           outputFormat: options.outputFormat,
-          outputFileName: `${stripExtension(item.file.name)}.${options.outputFormat}`,
+          outputFileName: `${customBase || stripExtension(item.file.name)}.${options.outputFormat}`,
           compression: options.compression,
           resolution: options.resolution,
           audioBitrate: options.audioBitrate,
@@ -452,6 +564,8 @@ export default function App() {
           trimStart: item.trimStart,
           trimEnd: item.trimEnd,
           speed: options.speed,
+          watermark: options.watermark,
+          subtitleFileName: options.subtitleFile?.name,
           srcWidth: item.width,
           srcHeight: item.height,
           status: 'queued',
@@ -468,6 +582,56 @@ export default function App() {
     [processQueue],
   );
 
+  const handleMergeVideos = useCallback(
+    (
+      files: File[],
+      options: {
+        resolution: ResolutionOption;
+        compression: CompressionPreset;
+        muteAudio?: boolean;
+      },
+    ) => {
+      if (files.length < 2) return;
+      const id = `merge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      queueMergeFilesRef.current.set(id, files);
+      const firstBase = stripExtension(files[0].name).slice(0, 24);
+      const job: ConversionJob = {
+        id,
+        fileName: `${files[0].name} + ${files.length - 1}`,
+        sourceSize: files.reduce((sum, f) => sum + f.size, 0),
+        sourceType: 'video/mp4',
+        outputFormat: 'mp4',
+        outputFileName: `${firstBase}-gabungan-${files.length}.mp4`,
+        compression: options.compression,
+        resolution: options.resolution,
+        audioBitrate: '192',
+        muteAudio: options.muteAudio,
+        isMergeJob: true,
+        mergeCount: files.length,
+        status: 'queued',
+        progress: 0,
+        createdAt: Date.now(),
+      };
+      setJobs((prev) => [job, ...prev]);
+      setTimeout(() => {
+        processQueue().catch(() => {});
+      }, 0);
+    },
+    [processQueue],
+  );
+
+  const handleQuickNavigate = useCallback((intent: 'downloader' | 'batch_photo' | 'audio_playlist') => {
+    if (intent === 'downloader') {
+      setActiveTab('downloader');
+    } else if (intent === 'batch_photo') {
+      setOpenBatchPhotoToken(Date.now());
+      setActiveTab('photo');
+    } else if (intent === 'audio_playlist') {
+      setFocusAudioToken(Date.now());
+      setActiveTab('history');
+    }
+  }, []);
+
   const handleClearCompleted = useCallback(() => {
     setJobs((prev) => {
       prev.forEach((j) => {
@@ -481,6 +645,9 @@ export default function App() {
 
   const handleRemoveJob = useCallback((id: string) => {
     queueFilesRef.current.delete(id);
+    queueSubtitlesRef.current.delete(id);
+    queueMergeFilesRef.current.delete(id);
+    queueOutputBasesRef.current.delete(id);
     setJobs((prev) => {
       const found = prev.find((j) => j.id === id);
       if (found?.outputUrl) URL.revokeObjectURL(found.outputUrl);
@@ -499,6 +666,7 @@ export default function App() {
     icon: React.ComponentType<{className?: string}>;
   }[] = [
     {id: 'converter', label: t.navConverter, mobileLabel: t.mobileNavVideo, icon: Film},
+    {id: 'downloader', label: t.navDownloader, mobileLabel: t.mobileNavDownload, icon: Link2},
     {id: 'photo', label: t.navPhoto, mobileLabel: t.mobileNavPhoto, icon: ImageIcon},
     {id: 'history', label: t.navHistory, mobileLabel: t.mobileNavHistory, icon: Clock},
     {id: 'updates', label: t.navUpdates, mobileLabel: t.mobileNavUpdates, icon: RefreshCw},
@@ -525,8 +693,8 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+          {/* Zone 2: 5 clean single-line text nav links (Desktop) */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -638,16 +806,42 @@ export default function App() {
             t={t}
             jobs={jobs}
             notificationStatus={notificationStatus}
+            incomingFile={incomingConverterFile}
+            onConsumeIncomingFile={() => setIncomingConverterFile(null)}
+            onSendFrameToPhoto={handleSendFrameToPhoto}
+            onQuickNavigate={handleQuickNavigate}
             onEnableNotifications={handleEnableNotifications}
             onEnqueueFiles={handleEnqueueFiles}
+            onMergeVideos={handleMergeVideos}
             onClearCompleted={handleClearCompleted}
             onRemoveJob={handleRemoveJob}
             onToast={showToast}
           />
         )}
 
+        {activeTab === 'downloader' && (
+          <LinkDownloader
+            t={t}
+            lang={lang}
+            initialUrl={sharedUrl}
+            onConsumeInitialUrl={() => setSharedUrl(null)}
+            onRecordHistory={recordHistory}
+            onSendToConverter={handleSendToConverter}
+            onSendFrameToPhoto={handleSendFrameToPhoto}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === 'photo' && (
-          <PhotoEditor t={t} onRecordHistory={recordHistory} onToast={showToast} />
+          <PhotoEditor
+            t={t}
+            incomingFile={incomingPhotoFile}
+            onConsumeIncomingFile={() => setIncomingPhotoFile(null)}
+            openBatchToken={openBatchPhotoToken}
+            onConsumeOpenBatch={() => setOpenBatchPhotoToken(null)}
+            onRecordHistory={recordHistory}
+            onToast={showToast}
+          />
         )}
 
         {activeTab === 'history' && (
@@ -655,8 +849,12 @@ export default function App() {
             t={t}
             lang={lang}
             records={history}
+            focusAudioToken={focusAudioToken}
+            onConsumeFocusAudio={() => setFocusAudioToken(null)}
             onClearAll={() => setHistory([])}
+            onRemoveItem={(id) => setHistory((prev) => prev.filter((item) => item.id !== id))}
             onNavigate={setActiveTab}
+            onToast={showToast}
           />
         )}
 
@@ -677,7 +875,7 @@ export default function App() {
 
       {/* Mobile Fixed Bottom Tab Bar (Thumb-zone glass navigation) */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/90 dark:bg-[#080C15]/90 backdrop-blur-xl border-t border-[#8A6028]/15 dark:border-[#DFB365]/15 pb-safe">
-        <div className="grid grid-cols-4 h-16 items-center">
+        <div className="grid grid-cols-5 h-16 items-center">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

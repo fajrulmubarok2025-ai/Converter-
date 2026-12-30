@@ -274,3 +274,88 @@ export async function probeVideoMetadata(file: File): Promise<VideoMetaResult> {
     URL.revokeObjectURL(url);
   }
 }
+
+/**
+ * Captures a crisp JPEG frame from a video File or Blob so it can be edited directly in PhotoEditor.
+ */
+export async function captureVideoFrameAsFile(
+  source: Blob,
+  baseName: string,
+  seekTimeSec?: number,
+): Promise<File> {
+  const url = URL.createObjectURL(source);
+  const video = document.createElement('video');
+  video.preload = 'auto';
+  video.muted = true;
+  video.playsInline = true;
+  video.src = url;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Video frame load timeout')), 6000);
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        if (!video.videoWidth || !video.videoHeight) {
+          reject(new Error('Video frame dimensions unavailable'));
+          return;
+        }
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Could not decode video'));
+      };
+    });
+
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    const target =
+      typeof seekTimeSec === 'number' && seekTimeSec >= 0 && seekTimeSec <= duration
+        ? seekTimeSec
+        : duration > 0.8
+          ? Math.min(1.0, duration * 0.15)
+          : 0;
+
+    if (target > 0.02) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 2000);
+        const onSeeked = () => {
+          window.clearTimeout(timer);
+          video.removeEventListener('seeked', onSeeked);
+          resolve();
+        };
+        video.addEventListener('seeked', onSeeked);
+        try {
+          video.currentTime = target;
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b && b.size > 0 ? resolve(b) : reject(new Error('Empty frame'))),
+        'image/jpeg',
+        0.92,
+      );
+    });
+    canvas.width = 0;
+    canvas.height = 0;
+
+    const cleanBase = baseName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 50) || 'frame';
+    return new File([blob], `${cleanBase}-frame.jpg`, {type: 'image/jpeg'});
+  } finally {
+    video.pause();
+    video.src = '';
+    URL.revokeObjectURL(url);
+  }
+}
+

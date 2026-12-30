@@ -2,13 +2,21 @@ import React, {useEffect, useRef, useState} from 'react';
 import {
   Bell,
   BellOff,
+  Bookmark,
+  Camera,
   CheckCircle2,
   Crop,
   Download,
   FileAudio,
+  FileText,
   FileVideo,
   Gauge,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  Merge,
   MessageCircle,
+  Music2,
   Play,
   Plus,
   Scissors,
@@ -16,6 +24,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   VolumeX,
   X,
@@ -28,10 +37,13 @@ import type {
   CompressionPreset,
   ConversionJob,
   CropFitMode,
+  CustomPreset,
   OutputFormat,
   ResolutionOption,
   SelectedVideoItem,
   SpeedOption,
+  WatermarkConfig,
+  WatermarkPosition,
 } from '../types';
 import type {TranslationKeys} from '../i18n';
 import {
@@ -42,15 +54,29 @@ import {
   sanitizeFilename,
   shareFileNative,
   shareToWhatsApp,
+  stripExtension,
   type NotificationStatus,
 } from '../utils/mediaUtils';
-import {computeAspectGeometry, formatDuration, probeVideoMetadata} from '../utils/videoMeta';
+import {
+  captureVideoFrameAsFile,
+  computeAspectGeometry,
+  formatDuration,
+  probeVideoMetadata,
+} from '../utils/videoMeta';
+import {loadWatermarkLogoDataUrl} from '../utils/logoLoader';
+import {parseSrt} from '../utils/srtParser';
 import {BatchCropModal} from './BatchCropModal';
+
+const CUSTOM_PRESETS_KEY = 'klipfoto_custom_presets';
 
 interface VideoConverterProps {
   t: TranslationKeys;
   jobs: ConversionJob[];
   notificationStatus: NotificationStatus;
+  incomingFile?: {file: File; token: number} | null;
+  onConsumeIncomingFile?: () => void;
+  onSendFrameToPhoto?: (file: File) => void;
+  onQuickNavigate?: (intent: 'downloader' | 'batch_photo' | 'audio_playlist') => void;
   onEnableNotifications: () => Promise<void>;
   onEnqueueFiles: (
     items: SelectedVideoItem[],
@@ -65,6 +91,17 @@ interface VideoConverterProps {
       cropOffsetX: number;
       cropOffsetY: number;
       speed: SpeedOption;
+      watermark?: WatermarkConfig;
+      subtitleFile?: File;
+      outputBaseNames?: Record<string, string>;
+    },
+  ) => void;
+  onMergeVideos?: (
+    files: File[],
+    options: {
+      resolution: ResolutionOption;
+      compression: CompressionPreset;
+      muteAudio?: boolean;
     },
   ) => void;
   onClearCompleted: () => void;
@@ -77,6 +114,7 @@ const FORMAT_OPTIONS: {value: OutputFormat; label: string; kind: 'video' | 'audi
   {value: 'mkv', label: 'MKV', kind: 'video'},
   {value: 'webm', label: 'WebM', kind: 'video'},
   {value: 'mov', label: 'MOV', kind: 'video'},
+  {value: 'gif', label: 'GIF', kind: 'video'},
   {value: 'mp3', label: 'MP3', kind: 'audio'},
 ];
 
@@ -96,13 +134,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   t,
   jobs,
   notificationStatus,
+  incomingFile,
+  onConsumeIncomingFile,
+  onSendFrameToPhoto,
+  onQuickNavigate,
   onEnableNotifications,
   onEnqueueFiles,
+  onMergeVideos,
   onClearCompleted,
   onRemoveJob,
   onToast,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const srtInputRef = useRef<HTMLInputElement>(null);
   const [selectedItems, setSelectedItems] = useState<SelectedVideoItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -118,10 +163,41 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const [batchOffsetX, setBatchOffsetX] = useState(0.5);
   const [batchOffsetY, setBatchOffsetY] = useState(0.5);
   const [speed, setSpeed] = useState<SpeedOption>(1);
+  const [watermark, setWatermark] = useState<WatermarkConfig>({
+    enabled: false,
+    type: 'text',
+    text: 'KlipFoto',
+    imageScale: 0.16,
+    position: 'bottom-right',
+    opacity: 0.8,
+  });
+  const [subtitleFile, setSubtitleFile] = useState<File | null>(null);
+  const [subtitleCount, setSubtitleCount] = useState(0);
+
+  // User-saved custom presets
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
+      if (raw) return JSON.parse(raw) as CustomPreset[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [presetNameDraft, setPresetNameDraft] = useState('');
 
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [cropModalIndex, setCropModalIndex] = useState(0);
   const [previewJob, setPreviewJob] = useState<ConversionJob | null>(null);
+  const lastIncomingTokenRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(customPresets.slice(0, 12)));
+    } catch {
+      // ignore
+    }
+  }, [customPresets]);
 
   // Close preview modal if the job was removed/cleared
   useEffect(() => {
@@ -180,6 +256,48 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     });
   };
 
+  useEffect(() => {
+    if (!incomingFile || lastIncomingTokenRef.current === incomingFile.token) return;
+    lastIncomingTokenRef.current = incomingFile.token;
+    const item: SelectedVideoItem = {
+      id: `dl_in_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      file: incomingFile.file,
+    };
+    setSelectedItems((prev) => [item, ...prev]);
+    probeVideoMetadata(item.file)
+      .then((meta) => {
+        setSelectedItems((prev) =>
+          prev.map((it) =>
+            it.id === item.id
+              ? {
+                  ...it,
+                  width: meta.width || undefined,
+                  height: meta.height || undefined,
+                  duration: meta.duration || undefined,
+                  thumbUrl: meta.thumbUrl,
+                  trimStart: 0,
+                  trimEnd: meta.duration || undefined,
+                }
+              : it,
+          ),
+        );
+      })
+      .catch(() => {});
+    onToast(t.vcImportedFromDlToast.replace('{name}', incomingFile.file.name));
+    onConsumeIncomingFile?.();
+  }, [incomingFile, onConsumeIncomingFile, onToast, t.vcImportedFromDlToast]);
+
+  const handleGrabFrame = async (source: Blob, baseName: string, seekTime?: number) => {
+    if (!onSendFrameToPhoto) return;
+    try {
+      const frameFile = await captureVideoFrameAsFile(source, baseName, seekTime);
+      onSendFrameToPhoto(frameFile);
+      onToast(t.vcGrabFrameOk);
+    } catch {
+      onToast(t.vcGrabFrameErr);
+    }
+  };
+
   const removeSelected = (id: string) => {
     setSelectedItems((prev) => prev.filter((it) => it.id !== id));
   };
@@ -217,6 +335,150 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     onToast(t.presetAppliedToast.replace('{name}', name));
   };
 
+  const hasActiveWatermark = (wm: WatermarkConfig) =>
+    wm.enabled &&
+    ((wm.type === 'image' && Boolean(wm.imageDataUrl)) ||
+      (wm.type !== 'image' && Boolean(wm.text.trim())));
+
+  const handleWatermarkLogoChange = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    const loaded = await loadWatermarkLogoDataUrl(file);
+    if (loaded.ok === false) {
+      onToast(loaded.error === 'too_large' ? t.wmLogoTooLarge : t.wmLogoInvalid);
+      return;
+    }
+    setWatermark((w) => ({
+      ...w,
+      enabled: true,
+      type: 'image',
+      imageDataUrl: loaded.dataUrl,
+      imageScale: w.imageScale ?? 0.16,
+    }));
+    onToast(t.wmLogoLoaded);
+  };
+
+  const handleSrtPick = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const cues = parseSrt(text);
+      if (cues.length === 0) {
+        onToast(t.vcSrtInvalid);
+        return;
+      }
+      setSubtitleFile(file);
+      setSubtitleCount(cues.length);
+      onToast(t.vcSrtLoaded.replace('{name}', file.name).replace('{count}', String(cues.length)));
+    } catch {
+      onToast(t.vcSrtInvalid);
+    }
+  };
+
+  const handleSaveCustomPreset = () => {
+    const name = presetNameDraft.trim();
+    if (!name) return;
+    const next: CustomPreset = {
+      id: `cp_${Date.now()}`,
+      name: name.slice(0, 28),
+      outputFormat,
+      compression,
+      resolution,
+      aspectRatio,
+      cropMode,
+      speed,
+      muteAudio,
+      watermark: watermark.enabled
+        ? {
+            enabled: true,
+            type: watermark.type || 'text',
+            text: watermark.text,
+            imageScale: watermark.imageScale,
+            position: watermark.position,
+            opacity: watermark.opacity,
+          }
+        : undefined,
+    };
+    setCustomPresets((prev) => [next, ...prev.filter((p) => p.name !== next.name)].slice(0, 12));
+    setPresetNameDraft('');
+    onToast(t.vcPresetSaved.replace('{name}', next.name));
+  };
+
+  const handleApplyCustomPreset = (preset: CustomPreset) => {
+    setOutputFormat(preset.outputFormat);
+    setCompression(preset.compression);
+    setResolution(preset.resolution);
+    setAspectRatio(preset.aspectRatio);
+    setCropMode(preset.cropMode);
+    setSpeed(preset.speed);
+    setMuteAudio(preset.muteAudio);
+    if (preset.watermark) {
+      setWatermark((w) => ({
+        ...w,
+        ...preset.watermark,
+        // Preserve previously loaded logo image data URL if switching back
+        imageDataUrl: preset.watermark?.imageDataUrl ?? w.imageDataUrl,
+      }));
+    }
+    onToast(t.vcPresetApplied.replace('{name}', preset.name));
+  };
+
+  const handleSplitWa30s = (item: SelectedVideoItem) => {
+    const duration = item.duration ?? 0;
+    if (!duration || duration <= 30.2) {
+      onToast(t.vcSplit30TooShort);
+      return;
+    }
+    const chunkLen = 30;
+    const parts: SelectedVideoItem[] = [];
+    const outputBaseNames: Record<string, string> = {};
+    const base = stripExtension(item.file.name);
+    let partIdx = 1;
+    for (let start = 0; start < duration - 0.5; start += chunkLen) {
+      const end = Math.min(duration, start + chunkLen);
+      const partId = `${item.id}_wa_${partIdx}_${Date.now()}`;
+      parts.push({
+        ...item,
+        id: partId,
+        trimStart: start,
+        trimEnd: end,
+      });
+      outputBaseNames[partId] = `${base}-wa-${partIdx}`;
+      partIdx += 1;
+    }
+    onEnqueueFiles(parts, {
+      outputFormat: 'mp4',
+      compression: 'whatsapp',
+      resolution: '720',
+      audioBitrate,
+      muteAudio,
+      aspectRatio,
+      cropMode,
+      cropOffsetX: item.cropOffsetX ?? batchOffsetX,
+      cropOffsetY: item.cropOffsetY ?? batchOffsetY,
+      speed: 1,
+      watermark: hasActiveWatermark(watermark) ? watermark : undefined,
+      subtitleFile: subtitleFile || undefined,
+      outputBaseNames,
+    });
+    onToast(t.vcSplit30Enqueued.replace('{count}', String(parts.length)));
+  };
+
+  const handleMergeSelected = () => {
+    if (!onMergeVideos) return;
+    if (selectedVideoList.length < 2) {
+      onToast(t.vcMergeNeedTwo);
+      return;
+    }
+    onMergeVideos(
+      selectedVideoList.map((v) => v.file),
+      {resolution, compression, muteAudio},
+    );
+    onToast(t.vcMergeStarted.replace('{count}', String(selectedVideoList.length)));
+    setSelectedItems([]);
+  };
+
   const handleStart = async () => {
     if (selectedItems.length === 0) return;
     onEnqueueFiles(selectedItems, {
@@ -224,12 +486,14 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       compression,
       resolution,
       audioBitrate,
-      muteAudio: outputFormat !== 'mp3' ? muteAudio : false,
+      muteAudio: outputFormat === 'gif' ? true : outputFormat !== 'mp3' ? muteAudio : false,
       aspectRatio: outputFormat !== 'mp3' ? aspectRatio : 'original',
       cropMode,
       cropOffsetX: batchOffsetX,
       cropOffsetY: batchOffsetY,
       speed,
+      watermark: outputFormat !== 'mp3' && hasActiveWatermark(watermark) ? watermark : undefined,
+      subtitleFile: outputFormat !== 'mp3' && outputFormat !== 'gif' ? subtitleFile || undefined : undefined,
     });
     setSelectedItems([]);
   };
@@ -427,6 +691,85 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
         </button>
       </div>
 
+      {/* Compact Home Quick Actions Strip */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mt-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8E7D6A] dark:text-[#8E8678] whitespace-nowrap pr-1">
+          {t.qaTitle}
+        </span>
+        {[
+          {
+            id: 'wa30',
+            label: t.qaWaSplit,
+            icon: Scissors,
+            onClick: () => {
+              const firstLong = selectedVideoList.find((v) => (v.duration ?? 0) > 30.2);
+              if (firstLong) {
+                handleSplitWa30s(firstLong);
+              } else {
+                applyQuickPreset(t.presetWaStatus, {
+                  format: 'mp4',
+                  comp: 'whatsapp',
+                  res: '720',
+                  ratio: '9:16',
+                  mode: 'fill',
+                });
+                inputRef.current?.click();
+              }
+            },
+          },
+          {
+            id: 'dl',
+            label: t.qaDownload,
+            icon: Link2,
+            onClick: () => onQuickNavigate?.('downloader'),
+          },
+          {
+            id: 'gif',
+            label: t.qaGif,
+            icon: ImageIcon,
+            onClick: () => {
+              setOutputFormat('gif');
+              onToast(t.vcGifBadge);
+              if (selectedVideoList.length === 0) inputRef.current?.click();
+            },
+          },
+          {
+            id: 'batch',
+            label: t.qaBatchPhoto,
+            icon: Layers,
+            onClick: () => onQuickNavigate?.('batch_photo'),
+          },
+          {
+            id: 'mp3',
+            label: t.qaMp3,
+            icon: FileAudio,
+            onClick: () => {
+              setOutputFormat('mp3');
+              if (selectedItems.length === 0) inputRef.current?.click();
+            },
+          },
+          {
+            id: 'playlist',
+            label: t.qaPlaylist,
+            icon: Music2,
+            onClick: () => onQuickNavigate?.('audio_playlist'),
+          },
+        ].map((qa) => {
+          const Icon = qa.icon;
+          return (
+            <button
+              key={qa.id}
+              type="button"
+              onClick={qa.onClick}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FFFDF9]/85 dark:bg-[#111726]/85 hover:border-[#8E5F1E] dark:hover:border-[#DFB365] text-xs font-semibold text-[#3E3024] dark:text-[#EAE2D3] hover:text-[#8E5F1E] dark:hover:text-[#DFB365] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Icon className="w-3.5 h-3.5 text-[#8E5F1E] dark:text-[#DFB365]" />
+              <span>{qa.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Main 2-column desktop workbench */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: File Picker & Queue */}
@@ -494,7 +837,17 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                     {totalSelectedDuration > 0 ? ` · ${formatDuration(totalSelectedDuration)}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num">
+                  {selectedVideoList.length >= 2 && onMergeVideos && (
+                    <button
+                      type="button"
+                      onClick={handleMergeSelected}
+                      className="inline-flex items-center gap-1 px-2.5 min-h-[30px] rounded-lg bg-[#8E5F1E]/12 dark:bg-[#DFB365]/14 text-[#7F5318] dark:text-[#DFB365] font-sans font-semibold hover:bg-[#8E5F1E]/20 dark:hover:bg-[#DFB365]/22 cursor-pointer"
+                    >
+                      <Merge className="w-3.5 h-3.5" />
+                      <span>{t.vcMergeBtn}</span>
+                    </button>
+                  )}
                   {selectedVideoList.length > 0 && outputFormat !== 'mp3' && (
                     <button
                       type="button"
@@ -602,6 +955,32 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       </div>
                     </div>
 
+                    {!isAudio && onSendFrameToPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleGrabFrame(item.file, item.file.name, item.trimStart).catch(() => {});
+                        }}
+                        aria-label={t.vcGrabFrame}
+                        title={t.vcGrabFrame}
+                        className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#685847] hover:text-[#8E5F1E] hover:bg-[#FBF4E6] dark:text-[#A89F8F] dark:hover:text-[#DFB365] dark:hover:bg-[#1C2336] transition-colors cursor-pointer shrink-0"
+                      >
+                        <Camera className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {!isAudio && (item.duration ?? 0) > 30.2 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSplitWa30s(item)}
+                        title={t.vcSplit30Btn}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#FBF4E6] dark:hover:bg-[#1C2336] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        <Scissors className="w-3 h-3" />
+                        <span>30d</span>
+                      </button>
+                    )}
+
                     {!isAudio && outputFormat !== 'mp3' && (
                       <button
                         type="button"
@@ -610,7 +989,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         title={t.openBatchCropBtn}
                         className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#685847] hover:text-[#8E5F1E] hover:bg-[#FBF4E6] dark:text-[#A89F8F] dark:hover:text-[#DFB365] dark:hover:bg-[#1C2336] transition-colors cursor-pointer shrink-0"
                       >
-                        <Scissors className="w-4 h-4" />
+                        <Crop className="w-4 h-4" />
                       </button>
                     )}
 
@@ -834,6 +1213,19 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                             <span>{t.sendWhatsApp}</span>
                           </button>
 
+                          {job.outputFormat !== 'mp3' && job.outputBlob && onSendFrameToPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleGrabFrame(job.outputBlob!, job.outputFileName).catch(() => {});
+                              }}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[#3E3024] dark:text-[#DDD4C4] text-xs sm:text-sm font-medium hover:bg-[#EFE8DB]/60 dark:hover:bg-[#1A2133] transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>{t.vcGrabFrame}</span>
+                            </button>
+                          )}
+
                           {job.outputUrl && (
                             <button
                               type="button"
@@ -883,13 +1275,13 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             </div>
 
             {/* Format Segmented Control */}
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
+            <div className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
               {FORMAT_OPTIONS.map((fmt) => (
                 <button
                   key={fmt.value}
                   type="button"
                   onClick={() => setOutputFormat(fmt.value)}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[40px] rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     outputFormat === fmt.value
                       ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
                       : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
@@ -899,6 +1291,68 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </button>
               ))}
             </div>
+            {outputFormat === 'gif' && (
+              <p className="text-[11px] text-[#7F5318] dark:text-[#DFB365] bg-[#FBF4E6] dark:bg-[#171E30] border border-[#8A6028]/14 dark:border-[#DFB365]/14 rounded-lg px-3 py-2">
+                {t.vcGifHint}
+              </p>
+            )}
+          </div>
+
+          {/* Saved Custom Presets (Preset Saya) */}
+          <div className="rounded-xl border border-[#8A6028]/14 dark:border-[#DFB365]/14 p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5A4733] dark:text-[#CEC2AF]">
+              <Bookmark className="w-3.5 h-3.5 text-[#8E5F1E] dark:text-[#DFB365]" />
+              <span>{t.vcPresetTitle}</span>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                maxLength={28}
+                value={presetNameDraft}
+                onChange={(e) => setPresetNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveCustomPreset();
+                }}
+                placeholder={t.vcPresetPlaceholder}
+                className="flex-1 min-w-0 min-h-[34px] px-2.5 rounded-lg border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FFFDF9] dark:bg-[#0D1320] text-xs text-[#1E1610] dark:text-[#F6F0E4]"
+              />
+              <button
+                type="button"
+                disabled={!presetNameDraft.trim()}
+                onClick={handleSaveCustomPreset}
+                className="min-h-[34px] px-3 rounded-lg bg-[#8E5F1E]/14 dark:bg-[#DFB365]/16 text-[#7F5318] dark:text-[#DFB365] text-xs font-semibold disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                {t.vcPresetSave}
+              </button>
+            </div>
+            {customPresets.length === 0 ? (
+              <p className="text-[11px] text-[#8E7D6A] dark:text-[#8E8678]">{t.vcPresetEmpty}</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {customPresets.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className="inline-flex items-center rounded-lg border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#F7F2E8] dark:bg-[#161D2F] overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleApplyCustomPreset(cp)}
+                      className="px-2.5 min-h-[28px] text-[11px] font-semibold text-[#3E3024] dark:text-[#EAE2D3] hover:text-[#8E5F1E] dark:hover:text-[#DFB365] cursor-pointer"
+                    >
+                      {cp.name}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t.delete}
+                      onClick={() => setCustomPresets((prev) => prev.filter((p) => p.id !== cp.id))}
+                      className="px-1.5 min-h-[28px] text-[#8E7D6A] hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {outputFormat === 'mp3' ? (
@@ -1150,6 +1604,202 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                   />
                 </span>
               </button>
+
+              {/* Subtitle (.srt) Burn-In Picker */}
+              {outputFormat !== 'gif' && (
+                <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 p-3 flex items-center justify-between gap-2">
+                  <input
+                    ref={srtInputRef}
+                    type="file"
+                    accept=".srt,text/plain"
+                    className="sr-only"
+                    onChange={(e) => {
+                      handleSrtPick(e.target.files).catch(() => {});
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="min-w-0 flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#3E3024] dark:text-[#DDD4C4]">
+                        {t.vcSrtTitle}
+                      </div>
+                      {subtitleFile && (
+                        <div className="text-[11px] text-[#7F5318] dark:text-[#DFB365] truncate">
+                          {t.vcSrtLoaded
+                            .replace('{name}', subtitleFile.name)
+                            .replace('{count}', String(subtitleCount))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {subtitleFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubtitleFile(null);
+                          setSubtitleCount(0);
+                        }}
+                        className="text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                      >
+                        {t.vcSrtClear}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => srtInputRef.current?.click()}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#FBF4E6] dark:hover:bg-[#1C2336] cursor-pointer whitespace-nowrap"
+                    >
+                      {t.vcSrtPick}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Watermark (Text or PNG Logo) */}
+              <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 p-3.5 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setWatermark((w) => ({...w, enabled: !w.enabled}))}
+                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                    <Type className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
+                    <span>{t.wmTitle}</span>
+                  </span>
+                  <span
+                    className={`w-9 h-5 rounded-full transition-colors relative shrink-0 ${
+                      watermark.enabled
+                        ? 'bg-[#8E5F1E] dark:bg-[#DFB365]'
+                        : 'bg-[#D8CCB7] dark:bg-[#2D354A]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        watermark.enabled ? 'left-4.5' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+                {watermark.enabled && (
+                  <div className="space-y-2.5 pt-1">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/webp,image/jpeg"
+                      className="sr-only"
+                      onChange={(e) => {
+                        handleWatermarkLogoChange(e.target.files).catch(() => {});
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
+                      {(['text', 'image'] as const).map((wmType) => (
+                        <button
+                          key={wmType}
+                          type="button"
+                          onClick={() => setWatermark((w) => ({...w, type: wmType}))}
+                          className={`min-h-[30px] rounded-md text-[11px] font-semibold cursor-pointer ${
+                            (watermark.type || 'text') === wmType
+                              ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                              : 'text-[#685847] dark:text-[#A89F8F]'
+                          }`}
+                        >
+                          {wmType === 'text' ? t.wmTypeText : t.wmTypeLogo}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(watermark.type || 'text') === 'text' ? (
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={watermark.text}
+                        onChange={(e) => setWatermark((w) => ({...w, text: e.target.value}))}
+                        placeholder={t.wmPlaceholder}
+                        className="w-full min-h-[38px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0D1320] text-xs sm:text-sm text-[#1E1610] dark:text-[#F6F0E4]"
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => logoInputRef.current?.click()}
+                            className="flex-1 min-h-[36px] px-3 rounded-lg border border-dashed border-[#8A6028]/30 dark:border-[#DFB365]/30 text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F7F1E5] dark:hover:bg-[#182034] cursor-pointer"
+                          >
+                            {t.wmLogoPick}
+                          </button>
+                          {watermark.imageDataUrl && (
+                            <img
+                              src={watermark.imageDataUrl}
+                              alt="Logo"
+                              className="w-9 h-9 rounded-lg object-contain border border-[#8A6028]/20 bg-white/80 dark:bg-black/40 p-0.5 shrink-0"
+                            />
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-3 text-[11px] text-[#685847] dark:text-[#A89F8F]">
+                          <span>{t.wmLogoScale}</span>
+                          <input
+                            type="range"
+                            min={8}
+                            max={35}
+                            value={Math.round((watermark.imageScale ?? 0.16) * 100)}
+                            onChange={(e) =>
+                              setWatermark((w) => ({...w, imageScale: Number(e.target.value) / 100}))
+                            }
+                            className="studio-slider flex-1"
+                          />
+                          <span className="font-mono-num w-8 text-right">
+                            {Math.round((watermark.imageScale ?? 0.16) * 100)}%
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          {id: 'top-left', label: t.wmPosTL},
+                          {id: 'top-right', label: t.wmPosTR},
+                          {id: 'bottom-left', label: t.wmPosBL},
+                          {id: 'bottom-right', label: t.wmPosBR},
+                        ] as {id: WatermarkPosition; label: string}[]
+                      ).map((pos) => (
+                        <button
+                          key={pos.id}
+                          type="button"
+                          onClick={() => setWatermark((w) => ({...w, position: pos.id}))}
+                          className={`min-h-[32px] px-2 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                            watermark.position === pos.id
+                              ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                              : 'border-[#8A6028]/14 dark:border-[#DFB365]/12 text-[#685847] dark:text-[#A89F8F]'
+                          }`}
+                        >
+                          {pos.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-[11px] text-[#685847] dark:text-[#A89F8F]">
+                      <span>{t.wmOpacity}</span>
+                      <input
+                        type="range"
+                        min={0.25}
+                        max={1}
+                        step={0.05}
+                        value={watermark.opacity}
+                        onChange={(e) =>
+                          setWatermark((w) => ({...w, opacity: Number(e.target.value)}))
+                        }
+                        className="studio-slider flex-1"
+                      />
+                      <span className="font-mono-num w-8 text-right">
+                        {Math.round(watermark.opacity * 100)}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -1216,6 +1866,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                   <FileAudio className="w-12 h-12 text-[#DFB365] mx-auto" />
                   <audio controls src={previewJob.outputUrl} className="w-full" />
                 </div>
+              ) : previewJob.outputFormat === 'gif' ? (
+                <img
+                  src={previewJob.outputUrl}
+                  alt={previewJob.outputFileName}
+                  className="max-h-[60vh] w-auto rounded-lg"
+                />
               ) : (
                 <video
                   controls

@@ -1,15 +1,50 @@
-import React, {useMemo, useState} from 'react';
-import {FileAudio, FileVideo, Image as ImageIcon, Search, Trash2, X} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  FileAudio,
+  FileVideo,
+  HardDrive,
+  Image as ImageIcon,
+  MessageCircle,
+  Music2,
+  Pause,
+  Play,
+  Search,
+  Share2,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {AppTab, HistoryRecord, LanguageCode} from '../types';
 import type {TranslationKeys} from '../i18n';
-import {formatBytes, formatRelativeTime} from '../utils/mediaUtils';
+import {
+  downloadBlob,
+  formatBytes,
+  formatRelativeTime,
+  sanitizeFilename,
+  shareFileNative,
+  shareToWhatsApp,
+} from '../utils/mediaUtils';
+import {
+  clearAllHistoryBlobs,
+  deleteHistoryBlob,
+  getHistoryBlob,
+  getHistoryStorageStats,
+} from '../utils/historyStore';
 
 interface HistoryViewProps {
   t: TranslationKeys;
   lang: LanguageCode;
   records: HistoryRecord[];
+  focusAudioToken?: number | null;
+  onConsumeFocusAudio?: () => void;
   onClearAll: () => void;
+  onRemoveItem: (id: string) => void;
   onNavigate: (tab: AppTab) => void;
+  onToast: (msg: string) => void;
 }
 
 type KindFilter = 'all' | 'video' | 'audio' | 'photo';
@@ -18,11 +53,224 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   t,
   lang,
   records,
+  focusAudioToken,
+  onConsumeFocusAudio,
   onClearAll,
+  onRemoveItem,
   onNavigate,
+  onToast,
 }) => {
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [storageStats, setStorageStats] = useState<{count: number; totalBytes: number}>({
+    count: 0,
+    totalBytes: 0,
+  });
+
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewMime, setPreviewMime] = useState<string>('');
+  const previewUrlRef = useRef<string | null>(null);
+
+  // Mini Audio Playlist state
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const trackUrlRef = useRef<string | null>(null);
+  const lastFocusTokenRef = useRef<number | null>(null);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [trackIndex, setTrackIndex] = useState(0);
+  const [trackUrl, setTrackUrl] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [trackTime, setTrackTime] = useState(0);
+  const [trackDuration, setTrackDuration] = useState(0);
+
+  const refreshStats = useCallback(() => {
+    getHistoryStorageStats()
+      .then((s) => setStorageStats(s))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshStats();
+  }, [records, refreshStats]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+      if (trackUrlRef.current) {
+        URL.revokeObjectURL(trackUrlRef.current);
+      }
+    };
+  }, []);
+
+  const audioPlaylistItems = useMemo(
+    () => records.filter((r) => r.kind === 'audio' && r.hasBlob),
+    [records],
+  );
+
+  const loadPlaylistTrack = useCallback(
+    async (index: number, autoPlay: boolean) => {
+      if (audioPlaylistItems.length === 0) return;
+      const safeIdx = ((index % audioPlaylistItems.length) + audioPlaylistItems.length) % audioPlaylistItems.length;
+      const item = audioPlaylistItems[safeIdx];
+      const blob = await getHistoryBlob(item.id);
+      if (!blob || blob.size === 0) {
+        onToast(t.histBlobMissing);
+        return;
+      }
+      if (trackUrlRef.current) URL.revokeObjectURL(trackUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      trackUrlRef.current = url;
+      setTrackIndex(safeIdx);
+      setTrackUrl(url);
+      setTrackTime(0);
+      setTrackDuration(0);
+      setPlaylistOpen(true);
+      if (autoPlay) {
+        setTimeout(() => {
+          audioElRef.current?.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+        }, 50);
+      }
+    },
+    [audioPlaylistItems, onToast, t.histBlobMissing],
+  );
+
+  useEffect(() => {
+    if (!focusAudioToken || lastFocusTokenRef.current === focusAudioToken) return;
+    lastFocusTokenRef.current = focusAudioToken;
+    setKindFilter('audio');
+    setPlaylistOpen(true);
+    if (audioPlaylistItems.length > 0 && !trackUrl) {
+      loadPlaylistTrack(0, false).catch(() => {});
+    }
+    onConsumeFocusAudio?.();
+  }, [focusAudioToken, audioPlaylistItems.length, trackUrl, loadPlaylistTrack, onConsumeFocusAudio]);
+
+  const handleTogglePlayPause = () => {
+    const el = audioElRef.current;
+    if (!trackUrl && audioPlaylistItems.length > 0) {
+      loadPlaylistTrack(trackIndex, true).catch(() => {});
+      return;
+    }
+    if (!el) return;
+    if (el.paused) {
+      el.play().then(() => setIsPlaying(true)).catch(() => {});
+    } else {
+      el.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const formatAudioSec = (sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const closePreview = useCallback(() => {
+    setPreviewId(null);
+    setPreviewMime('');
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      previewUrlRef.current = null;
+      return null;
+    });
+  }, []);
+
+  const loadBlobOrToast = async (item: HistoryRecord): Promise<Blob | null> => {
+    const blob = await getHistoryBlob(item.id);
+    if (!blob || blob.size === 0) {
+      onToast(t.histBlobMissing);
+      return null;
+    }
+    return blob;
+  };
+
+  const handleTogglePreview = async (item: HistoryRecord) => {
+    if (previewId === item.id) {
+      closePreview();
+      return;
+    }
+    const blob = await loadBlobOrToast(item);
+    if (!blob) return;
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const url = URL.createObjectURL(blob);
+    previewUrlRef.current = url;
+    setPreviewUrl(url);
+    setPreviewMime(blob.type || item.mimeType || '');
+    setPreviewId(item.id);
+  };
+
+  const handleRedownload = async (item: HistoryRecord) => {
+    const blob = await loadBlobOrToast(item);
+    if (!blob) return;
+    downloadBlob(blob, sanitizeFilename(item.outputName));
+    onToast(t.downloadStartedToast.replace('{name}', sanitizeFilename(item.outputName)));
+  };
+
+  const handleShare = async (item: HistoryRecord) => {
+    const blob = await loadBlobOrToast(item);
+    if (!blob) return;
+    const safeName = sanitizeFilename(item.outputName);
+    const res = await shareFileNative(blob, safeName, safeName);
+    if (res === 'unsupported') {
+      downloadBlob(blob, safeName);
+      onToast(t.downloadStartedToast.replace('{name}', safeName));
+    }
+  };
+
+  const handleWhatsApp = async (item: HistoryRecord) => {
+    const blob = await loadBlobOrToast(item);
+    if (!blob) return;
+    const caption = t.waTextTemplate
+      .replace('{name}', sanitizeFilename(item.outputName))
+      .replace('{size}', formatBytes(blob.size));
+    const mode = await shareToWhatsApp(blob, item.outputName, caption);
+    if (mode === 'link') onToast(t.waShareNote);
+  };
+
+  const stopPlaylist = useCallback(() => {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+    }
+    setIsPlaying(false);
+    setTrackTime(0);
+    setTrackDuration(0);
+    setTrackIndex(0);
+    setTrackUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      trackUrlRef.current = null;
+      return null;
+    });
+  }, []);
+
+  const handleDeleteItem = async (id: string) => {
+    if (previewId === id) closePreview();
+    if (audioPlaylistItems[trackIndex]?.id === id) stopPlaylist();
+    await deleteHistoryBlob(id);
+    onRemoveItem(id);
+    refreshStats();
+  };
+
+  const handleClearMediaOnly = async () => {
+    closePreview();
+    stopPlaylist();
+    await clearAllHistoryBlobs();
+    refreshStats();
+    onToast(t.histMediaCleared);
+  };
+
+  const handleClearAllEverything = async () => {
+    closePreview();
+    stopPlaylist();
+    await clearAllHistoryBlobs();
+    onClearAll();
+    refreshStats();
+  };
 
   const totalSaved = useMemo(
     () => records.reduce((sum, r) => sum + Math.max(0, r.originalSize - r.outputSize), 0),
@@ -74,19 +322,31 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
 
         {records.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-sm font-medium text-[#4A3B2C] dark:text-[#DDD4C4] hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-900/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{t.historyClearAll}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {storageStats.count > 0 && (
+              <button
+                type="button"
+                onClick={handleClearMediaOnly}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs sm:text-sm font-medium text-[#4A3B2C] dark:text-[#DDD4C4] hover:border-[#8E5F1E] dark:hover:border-[#DFB365] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <HardDrive className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
+                <span>{t.histClearMediaBtn}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClearAllEverything}
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-sm font-medium text-[#4A3B2C] dark:text-[#DDD4C4] hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-900/50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{t.historyClearAll}</span>
+            </button>
+          </div>
         )}
       </div>
 
       {/* Summary metrics row */}
-      <div className="grid grid-cols-2 gap-4 max-w-xl">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-3xl">
         <div className="cinema-card rounded-2xl p-5">
           <div className="text-xs font-medium text-[#685847] dark:text-[#A89F8F]">
             {t.historyTotalFiles}
@@ -103,7 +363,107 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             {formatBytes(totalSaved)}
           </div>
         </div>
+        <div className="cinema-card rounded-2xl p-5 col-span-2 sm:col-span-1">
+          <div className="text-xs font-medium text-[#685847] dark:text-[#A89F8F]">
+            {t.histSavedMediaTitle}
+          </div>
+          <div className="mt-1 font-display text-2xl sm:text-3xl font-bold font-mono-num text-[#8E5F1E] dark:text-[#DFB365]">
+            {formatBytes(storageStats.totalBytes)}
+          </div>
+          <div className="mt-0.5 text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F]">
+            {storageStats.count} file
+          </div>
+        </div>
       </div>
+
+      {/* Mini Audio Playlist Player */}
+      {(audioPlaylistItems.length > 0 || playlistOpen) && (
+        <div className="cinema-card rounded-3xl p-4 sm:p-5 space-y-3 border border-[#8A6028]/20 dark:border-[#DFB365]/18">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#8E5F1E]/14 dark:bg-[#DFB365]/16 text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center shrink-0">
+                <Music2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
+                  {audioPlaylistItems[trackIndex]?.outputName || t.playlistTitle}
+                </div>
+                <div className="text-[11px] text-[#685847] dark:text-[#A89F8F] font-mono-num">
+                  {audioPlaylistItems.length > 0
+                    ? t.playlistTrackOf
+                        .replace('{index}', String(Math.min(trackIndex + 1, audioPlaylistItems.length)))
+                        .replace('{total}', String(audioPlaylistItems.length))
+                    : t.playlistEmpty}
+                </div>
+              </div>
+            </div>
+
+            {audioPlaylistItems.length > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={t.playlistPrev}
+                  onClick={() => loadPlaylistTrack(trackIndex - 1, true)}
+                  className="w-9 h-9 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 flex items-center justify-center text-[#3E3024] dark:text-[#EAE2D3] hover:bg-[#EFE8DB]/60 dark:hover:bg-[#192136] cursor-pointer"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={isPlaying ? t.playlistPause : t.playlistPlay}
+                  onClick={handleTogglePlayPause}
+                  className="btn-cinema w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer"
+                >
+                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t.playlistNext}
+                  onClick={() => loadPlaylistTrack(trackIndex + 1, true)}
+                  className="w-9 h-9 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 flex items-center justify-center text-[#3E3024] dark:text-[#EAE2D3] hover:bg-[#EFE8DB]/60 dark:hover:bg-[#192136] cursor-pointer"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {audioPlaylistItems.length > 0 && (
+            <div className="flex items-center gap-2.5 text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F]">
+              <span className="w-9 text-right">{formatAudioSec(trackTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, Math.floor(trackDuration))}
+                value={Math.min(Math.floor(trackTime), Math.max(1, Math.floor(trackDuration)))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (audioElRef.current) audioElRef.current.currentTime = val;
+                  setTrackTime(val);
+                }}
+                className="studio-slider flex-1"
+              />
+              <span className="w-9">{formatAudioSec(trackDuration)}</span>
+              <audio
+                ref={audioElRef}
+                src={trackUrl || undefined}
+                onTimeUpdate={(e) => setTrackTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => setTrackDuration(e.currentTarget.duration || 0)}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onEnded={() => {
+                  if (audioPlaylistItems.length > 1) {
+                    loadPlaylistTrack(trackIndex + 1, true).catch(() => {});
+                  } else {
+                    setIsPlaying(false);
+                  }
+                }}
+                className="hidden"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {records.length === 0 ? (
         <div className="cinema-card rounded-3xl px-6 py-12 text-center space-y-5">
@@ -216,42 +576,125 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   item.originalSize > item.outputSize && item.originalSize > 0
                     ? Math.round(((item.originalSize - item.outputSize) / item.originalSize) * 100)
                     : 0;
+                const isPreviewing = previewId === item.id && Boolean(previewUrl);
 
                 return (
-                  <div key={item.id} className="px-5 py-4 flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-[#EFE8DB]/90 dark:bg-[#1A2133] text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center shrink-0">
-                      <Icon className="w-5 h-5" />
-                    </div>
+                  <div key={item.id} className="px-5 py-4 space-y-3">
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-xl bg-[#EFE8DB]/90 dark:bg-[#1A2133] text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center shrink-0">
+                        <Icon className="w-5 h-5" />
+                      </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
-                        {item.outputName}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#685847] dark:text-[#A89F8F]">
-                        <span>{kindLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num uppercase">{item.format}</span>
-                        {item.dimensions && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-num">{item.dimensions}</span>
-                          </>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span>{formatRelativeTime(item.timestamp, lang)}</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-semibold font-mono-num text-[#1E1610] dark:text-[#F6F0E4]">
-                        {formatBytes(item.outputSize)}
-                      </div>
-                      {savedPct > 0 && (
-                        <div className="text-xs font-medium font-mono-num text-emerald-700 dark:text-emerald-400">
-                          -{savedPct}%
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
+                          {item.outputName}
                         </div>
-                      )}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#685847] dark:text-[#A89F8F]">
+                          <span>{kindLabel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num uppercase">{item.format}</span>
+                          {item.dimensions && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-num">{item.dimensions}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{formatRelativeTime(item.timestamp, lang)}</span>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-semibold font-mono-num text-[#1E1610] dark:text-[#F6F0E4]">
+                          {formatBytes(item.outputSize)}
+                        </div>
+                        {savedPct > 0 && (
+                          <div className="text-xs font-medium font-mono-num text-emerald-700 dark:text-emerald-400">
+                            -{savedPct}%
+                          </div>
+                        )}
+                      </div>
                     </div>
+
+                    {/* Local Replay / Re-download / Share actions */}
+                    <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-[54px]">
+                      {item.hasBlob && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePreview(item)}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] hover:border-[#8E5F1E] dark:hover:border-[#DFB365] cursor-pointer"
+                          >
+                            {isPreviewing ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isPreviewing ? t.histHideBtn : t.histPlayBtn}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRedownload(item)}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] hover:border-[#8E5F1E] dark:hover:border-[#DFB365] cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{t.histRedownload}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleShare(item)}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] hover:border-[#8E5F1E] dark:hover:border-[#DFB365] cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>{t.shareFile}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleWhatsApp(item)}
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>{t.sendWhatsApp}</span>
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(item.id)}
+                        aria-label={t.delete}
+                        className="ml-auto inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg text-xs text-[#7A6957] dark:text-[#9E9586] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t.delete}</span>
+                      </button>
+                    </div>
+
+                    {isPreviewing && previewUrl && (
+                      <div className="sm:ml-[54px] rounded-2xl overflow-hidden border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-black/90">
+                        {item.kind === 'audio' || previewMime.startsWith('audio/') ? (
+                          <div className="p-4 bg-[#FFFDF9] dark:bg-[#101522]">
+                            <audio controls src={previewUrl} className="w-full" />
+                          </div>
+                        ) : item.kind === 'photo' || previewMime.startsWith('image/') ? (
+                          <img
+                            src={previewUrl}
+                            alt={item.outputName}
+                            className="max-h-[360px] w-full object-contain bg-[#120E0A]"
+                          />
+                        ) : (
+                          <video
+                            controls
+                            playsInline
+                            src={previewUrl}
+                            className="max-h-[380px] w-full mx-auto"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -1,10 +1,10 @@
-export type AppTab = 'converter' | 'photo' | 'history' | 'updates';
+export type AppTab = 'converter' | 'downloader' | 'photo' | 'history' | 'updates';
 
 export type LanguageCode = 'id' | 'en' | 'ms' | 'es';
 
 export type ThemePreference = 'auto' | 'light' | 'dark';
 
-export type OutputFormat = 'mp4' | 'mkv' | 'webm' | 'mov' | 'mp3';
+export type OutputFormat = 'mp4' | 'mkv' | 'webm' | 'mov' | 'gif' | 'mp3';
 
 export type CompressionPreset = 'balanced' | 'compact' | 'whatsapp' | 'high';
 
@@ -17,6 +17,43 @@ export type AspectRatioOption = 'original' | '16:9' | '9:16' | '1:1' | '4:5';
 export type CropFitMode = 'fill' | 'fit';
 
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
+
+export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+
+export interface WatermarkConfig {
+  enabled: boolean;
+  type?: 'text' | 'image';
+  text: string;
+  imageDataUrl?: string;
+  imageScale?: number; // 0.08..0.35 relative to min(width, height)
+  position: WatermarkPosition;
+  opacity: number; // 0.2..1
+}
+
+export interface BlurRegion {
+  id: string;
+  x: number; // normalized 0..1 of rotated/cropped inner photo
+  y: number;
+  w: number;
+  h: number;
+  mode: 'blur' | 'pixelate';
+  strength: number; // 1..100
+}
+
+export interface CustomPreset {
+  id: string;
+  name: string;
+  outputFormat: OutputFormat;
+  compression: CompressionPreset;
+  resolution: ResolutionOption;
+  aspectRatio: AspectRatioOption;
+  cropMode: CropFitMode;
+  speed: SpeedOption;
+  muteAudio: boolean;
+  watermark?: WatermarkConfig;
+}
+
+export type PhotoFrameId = 'none' | 'batik_gold' | 'polaroid' | 'minimal' | 'story';
 
 export interface SelectedVideoItem {
   id: string;
@@ -51,6 +88,10 @@ export interface ConversionJob {
   trimStart?: number;
   trimEnd?: number;
   speed?: SpeedOption;
+  watermark?: WatermarkConfig;
+  subtitleFileName?: string;
+  isMergeJob?: boolean;
+  mergeCount?: number;
   srcWidth?: number;
   srcHeight?: number;
   status: 'queued' | 'loading_engine' | 'converting' | 'completed' | 'error';
@@ -74,6 +115,8 @@ export interface HistoryRecord {
   originalSize: number;
   outputSize: number;
   dimensions?: string;
+  hasBlob?: boolean;
+  mimeType?: string;
   timestamp: number;
 }
 
@@ -145,6 +188,9 @@ export interface PhotoEditState {
   flipY: boolean;
   crop: CropRect;
   aspectPreset: string; // 'free' | '1:1' | '4:5' | '16:9' | '9:16' | '4:3'
+  frame?: PhotoFrameId;
+  watermark?: WatermarkConfig;
+  blurRegions?: BlurRegion[];
   layers: EditorLayer[];
 }
 
@@ -165,3 +211,63 @@ export interface GitHubReleaseInfo {
   html_url: string;
   assets: GitHubReleaseAsset[];
 }
+
+export type MediaPlatform =
+  | 'youtube'
+  | 'instagram'
+  | 'facebook'
+  | 'tiktok'
+  | 'twitter'
+  | 'threads'
+  | 'pinterest'
+  | 'reddit'
+  | 'vimeo'
+  | 'dailymotion'
+  | 'soundcloud'
+  | 'twitch'
+  | 'bilibili'
+  | 'douyin'
+  | 'streamable'
+  | 'capcut'
+  | 'linkedin'
+  | 'snackvideo'
+  | 'direct';
+
+export type DownloaderVideoQuality = 'best' | '1080' | '720' | '480' | '360';
+
+export type DownloaderErrorReason =
+  | 'bot_check'
+  | 'login_required'
+  | 'private'
+  | 'unavailable'
+  | 'geo_blocked'
+  | 'too_large'
+  | 'unknown';
+
+export interface DownloaderStatusResponse {
+  ok: boolean;
+  engine: 'cobalt+ytdlp' | 'ytdlp';
+  cobaltConfigured: boolean;
+  cookiesConfigured: boolean;
+  maxSizeMB: number;
+  platforms: string[];
+}
+
+export interface DownloaderInfoResponse {
+  url: string;
+  platform: MediaPlatform;
+  isDirect: boolean;
+  title: string;
+  author?: string;
+  duration?: number;
+  thumbnail?: string;
+  directExt?: string;
+  fileSize?: number;
+  qualities: string[];
+  audioOnly: boolean;
+  downloadReady: boolean;
+  engine: 'ytdlp' | 'cobalt' | 'direct';
+  reason?: DownloaderErrorReason;
+  warning?: string;
+}
+
