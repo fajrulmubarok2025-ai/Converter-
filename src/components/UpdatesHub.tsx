@@ -15,13 +15,14 @@ import type {GitHubReleaseInfo} from '../types';
 import type {TranslationKeys} from '../i18n';
 import {formatBytes} from '../utils/mediaUtils';
 import {
-  CAPACITOR_CONFIG_TS,
+  CAPACITOR_CONFIG_JSON,
   downloadTextFile,
   GITHUB_ACTIONS_APK_YAML,
 } from '../utils/githubTemplates';
 
 const APP_VERSION = '1.0.0';
 const REPO_STORAGE_KEY = 'klipfoto_github_repo';
+const DEFAULT_REPO = 'fajrulmubarok2025-ai/Converter-';
 
 interface UpdatesHubProps {
   t: TranslationKeys;
@@ -49,9 +50,9 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
   const [checkingSw, setCheckingSw] = useState(false);
   const [repoInput, setRepoInput] = useState<string>(() => {
     try {
-      return localStorage.getItem(REPO_STORAGE_KEY) || '';
+      return localStorage.getItem(REPO_STORAGE_KEY) || DEFAULT_REPO;
     } catch {
-      return '';
+      return DEFAULT_REPO;
     }
   });
   const [loadingRepo, setLoadingRepo] = useState(false);
@@ -359,11 +360,11 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => downloadTextFile(CAPACITOR_CONFIG_TS, 'capacitor.config.ts')}
+              onClick={() => downloadTextFile(CAPACITOR_CONFIG_JSON, 'capacitor.config.json')}
               className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             >
               <Download className="w-4 h-4" />
-              <span>{t.builderDownloadCap}</span>
+              <span>capacitor.config.json</span>
             </button>
           </div>
         </div>
@@ -402,11 +403,11 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-mono-num font-medium text-slate-500 dark:text-slate-400">
-                capacitor.config.ts
+                capacitor.config.json
               </span>
               <button
                 type="button"
-                onClick={() => handleCopy(CAPACITOR_CONFIG_TS, 'cap')}
+                onClick={() => handleCopy(CAPACITOR_CONFIG_JSON, 'cap')}
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               >
                 {copiedKey === 'cap' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -414,7 +415,7 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
               </button>
             </div>
             <pre className="rounded-xl bg-slate-950 text-slate-200 p-4 text-[11px] leading-relaxed overflow-x-auto max-h-60 font-mono">
-              {CAPACITOR_CONFIG_TS}
+              {CAPACITOR_CONFIG_JSON}
             </pre>
           </div>
         </div>

@@ -1,0 +1,8 @@
+{
+  "appId": "com.klipfoto.app",
+  "appName": "KlipFoto",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
