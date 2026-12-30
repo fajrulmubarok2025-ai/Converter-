@@ -162,11 +162,19 @@ jobs:
             let gradle = fs.readFileSync(gradlePath, "utf8");
             gradle = gradle.replace(/versionCode\\s+\\d+/, \`versionCode \${code}\`);
             gradle = gradle.replace(/versionName\\s+"[^"]*"/, \`versionName "\${name}"\`);
-            const signingBlock = \`\\n    signingConfigs {\\n        klipfoto {\\n            storeFile file("\${process.env.SIGN_STORE_FILE}")\\n            storePassword "\${process.env.SIGN_STORE_PASS}"\\n            keyAlias "\${process.env.SIGN_KEY_ALIAS}"\\n            keyPassword "\${process.env.SIGN_KEY_PASS}"\\n        }\\n    }\\n\`;
+            const signingLines = [
+              "        klipfoto {",
+              "            storeFile file(System.getenv(\\\"SIGN_STORE_FILE\\\"))",
+              "            storePassword System.getenv(\\\"SIGN_STORE_PASS\\\")",
+              "            keyAlias System.getenv(\\\"SIGN_KEY_ALIAS\\\")",
+              "            keyPassword System.getenv(\\\"SIGN_KEY_PASS\\\")",
+              "        }",
+            ].join("\\n");
+            const signingBlock = ["", "    signingConfigs {", signingLines, "    }", ""].join("\\n");
             if (!gradle.includes("signingConfigs {")) {
               gradle = gradle.replace("buildTypes {", signingBlock + "\\n    buildTypes {");
             } else if (!gradle.includes("klipfoto {")) {
-              gradle = gradle.replace("signingConfigs {", \`signingConfigs {\\n        klipfoto {\\n            storeFile file("\${process.env.SIGN_STORE_FILE}")\\n            storePassword "\${process.env.SIGN_STORE_PASS}"\\n            keyAlias "\${process.env.SIGN_KEY_ALIAS}"\\n            keyPassword "\${process.env.SIGN_KEY_PASS}"\\n        }\`);
+              gradle = gradle.replace("signingConfigs {", "signingConfigs {\\n" + signingLines);
             }
             if (/buildTypes\\s*\\{[\\s\\S]*?\\bdebug\\s*\\{/.test(gradle)) {
               gradle = gradle.replace(/\\bdebug\\s*\\{/, "debug {\\n            signingConfig signingConfigs.klipfoto");
