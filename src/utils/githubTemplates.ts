@@ -56,16 +56,23 @@ jobs:
           else
             VERSION_NAME="1.0.\${{ github.run_number }}"
           fi
+          export VERSION_NAME VERSION_CODE
           echo "VERSION_NAME=\${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=\${VERSION_CODE}" >> "$GITHUB_ENV"
 
           node -e '
             const fs = require("fs");
+            const code = process.env.VERSION_CODE;
+            const name = process.env.VERSION_NAME;
+            if (!code || !/^\\d+$/.test(code) || !name) {
+              throw new Error(\`Invalid version values: code=\${code}, name=\${name}\`);
+            }
             const gradlePath = "android/app/build.gradle";
             let gradle = fs.readFileSync(gradlePath, "utf8");
-            gradle = gradle.replace(/versionCode\\s+\\d+/, \`versionCode \${process.env.VERSION_CODE}\`);
-            gradle = gradle.replace(/versionName\\s+"[^"]*"/, \`versionName "\${process.env.VERSION_NAME}"\`);
+            gradle = gradle.replace(/versionCode\\s+\\d+/, \`versionCode \${code}\`);
+            gradle = gradle.replace(/versionName\\s+"[^"]*"/, \`versionName "\${name}"\`);
             fs.writeFileSync(gradlePath, gradle, "utf8");
+            console.log(\`Patched build.gradle -> versionCode \${code}, versionName "\${name}"\`);
 
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
