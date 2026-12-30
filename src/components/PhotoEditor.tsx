@@ -638,7 +638,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     return (
       <div className="space-y-8">
         <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
             {t.photoTitle}
           </h1>
           <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -652,7 +652,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             e.preventDefault();
             handleFileChange(e.dataTransfer.files);
           }}
-          className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131822] p-8 sm:p-12 text-center"
+          className="rounded-3xl border-2 border-dashed border-slate-300/85 dark:border-white/[0.12] bg-white/80 dark:bg-[#0E131E]/75 backdrop-blur-md p-8 sm:p-12 text-center hover:border-blue-400/60 dark:hover:border-sky-400/35 transition-all"
         >
           <input
             ref={fileInputRef}
@@ -664,19 +664,19 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
               e.target.value = '';
             }}
           />
-          <div className="mx-auto w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-4">
+          <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500/15 to-sky-400/15 dark:from-blue-500/20 dark:to-sky-400/10 ring-1 ring-blue-500/20 dark:ring-sky-400/20 text-blue-600 dark:text-sky-400 flex items-center justify-center mb-4">
             <ImageIcon className="w-7 h-7" />
           </div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
             {t.uploadPhotoTitle}
           </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             {t.uploadPhotoHint}
           </p>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+            className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-white text-sm font-semibold cursor-pointer"
           >
             <Upload className="w-4 h-4" />
             <span>{t.choosePhotoBtn}</span>
@@ -813,7 +813,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       {/* Editor 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Live Canvas Viewport */}
-        <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900/5 dark:bg-[#0E131B] p-4 sm:p-6 flex flex-col items-center justify-center min-h-[320px] sm:min-h-[480px] select-none overflow-hidden">
+        <div className="lg:col-span-8 rounded-3xl border border-slate-200/80 dark:border-white/[0.075] bg-slate-900/[0.04] dark:bg-[#0A0E17]/90 shadow-inner p-4 sm:p-6 flex flex-col items-center justify-center min-h-[320px] sm:min-h-[480px] select-none overflow-hidden">
           <div
             ref={canvasContainerRef}
             className="relative inline-block max-w-full leading-none canvas-checker rounded-lg overflow-hidden shadow-md"
@@ -904,7 +904,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
         </div>
 
         {/* Right: Tool Tabs & Inspector */}
-        <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] overflow-hidden">
+        <div className="lg:col-span-4 cinema-card rounded-3xl overflow-hidden">
           {/* Tool Tabs Strip */}
           <div className="flex overflow-x-auto no-scrollbar border-b border-slate-200 dark:border-slate-800 px-2 pt-2 gap-1">
             {tools.map((tool) => {

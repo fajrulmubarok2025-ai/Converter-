@@ -10,9 +10,10 @@ export function formatRelativeTime(timestamp: number, locale: string): string {
   const diffSec = Math.round((timestamp - Date.now()) / 1000);
   const abs = Math.abs(diffSec);
   try {
-    const rtf = new Intl.RelativeTimeFormat(locale === 'id' ? 'id-ID' : locale === 'ms' ? 'ms-MY' : locale === 'es' ? 'es-ES' : 'en-US', {
-      numeric: 'auto',
-    });
+    const rtf = new Intl.RelativeTimeFormat(
+      locale === 'id' ? 'id-ID' : locale === 'ms' ? 'ms-MY' : locale === 'es' ? 'es-ES' : 'en-US',
+      {numeric: 'auto'},
+    );
     if (abs < 60) return rtf.format(diffSec, 'second');
     if (abs < 3600) return rtf.format(Math.round(diffSec / 60), 'minute');
     if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), 'hour');
@@ -35,13 +36,80 @@ export function sanitizeFilename(filename: string): string {
   return cleaned || 'klipfoto-output';
 }
 
+interface NativeLocalNotificationsPlugin {
+  checkPermissions: () => Promise<{display: 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'}>;
+  requestPermissions: () => Promise<{display: 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'}>;
+  createChannel?: (opts: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    sound?: string;
+    vibration?: boolean;
+    visibility?: number;
+  }) => Promise<void>;
+  schedule: (opts: {
+    notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      channelId?: string;
+      smallIcon?: string;
+      iconColor?: string;
+      schedule?: {at: Date};
+    }>;
+  }) => Promise<void>;
+}
+
+function getCapacitorObject(): {
+  isNativePlatform?: () => boolean;
+  Plugins?: {LocalNotifications?: NativeLocalNotificationsPlugin};
+} | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: {LocalNotifications?: NativeLocalNotificationsPlugin};
+      };
+    }
+  ).Capacitor;
+}
+
 export function isNativeCapacitor(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor;
   try {
-    return Boolean(cap?.isNativePlatform?.());
+    return Boolean(getCapacitorObject()?.isNativePlatform?.());
   } catch {
     return false;
+  }
+}
+
+function getNativeLocalNotifications(): NativeLocalNotificationsPlugin | null {
+  if (!isNativeCapacitor()) return null;
+  const plugin = getCapacitorObject()?.Plugins?.LocalNotifications;
+  if (!plugin || typeof plugin.checkPermissions !== 'function' || typeof plugin.schedule !== 'function') {
+    return null;
+  }
+  return plugin;
+}
+
+let nativeChannelReady = false;
+let nativeNotifSeq = 1000;
+
+async function ensureNativeChannel(plugin: NativeLocalNotificationsPlugin): Promise<void> {
+  if (nativeChannelReady || typeof plugin.createChannel !== 'function') return;
+  try {
+    await plugin.createChannel({
+      id: 'klipfoto_done',
+      name: 'Konversi Selesai',
+      description: 'Pemberitahuan saat konversi video atau audio selesai',
+      importance: 4,
+      vibration: true,
+      visibility: 1,
+    });
+    nativeChannelReady = true;
+  } catch {
+    // channel creation may fail on older WebViews; schedule still proceeds
   }
 }
 
@@ -102,7 +170,10 @@ export async function shareFileNative(
  * Saves edited photo/media to Gallery via native share sheet when supported on mobile,
  * otherwise triggers a standard local file download.
  */
-export async function saveToGalleryOrDownload(blob: Blob, filename: string): Promise<'shared' | 'downloaded'> {
+export async function saveToGalleryOrDownload(
+  blob: Blob,
+  filename: string,
+): Promise<'shared' | 'downloaded'> {
   const isTouchMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
   const safeName = sanitizeFilename(filename);
 
@@ -122,7 +193,11 @@ export async function saveToGalleryOrDownload(blob: Blob, filename: string): Pro
  * - On mobile/browsers supporting Web Share Level 2 files, opens native share sheet so user can tap WhatsApp directly.
  * - On desktop/fallback, downloads the file and opens WhatsApp share link with caption text.
  */
-export async function shareToWhatsApp(blob: Blob, filename: string, captionText: string): Promise<'native' | 'link'> {
+export async function shareToWhatsApp(
+  blob: Blob,
+  filename: string,
+  captionText: string,
+): Promise<'native' | 'link'> {
   const safeName = sanitizeFilename(filename);
   const file = new File([blob], safeName, {type: blob.type || 'application/octet-stream'});
 
@@ -143,7 +218,6 @@ export async function shareToWhatsApp(blob: Blob, filename: string, captionText:
     }
   }
 
-  // Fallback for desktop browsers: download the file first & open wa.me compose link in a new anchor tab
   downloadBlob(blob, safeName);
   const waUrl = `https://wa.me/?text=${encodeURIComponent(captionText)}`;
   const a = document.createElement('a');
@@ -157,7 +231,12 @@ export async function shareToWhatsApp(blob: Blob, filename: string, captionText:
   return 'link';
 }
 
-export type NotificationStatus = 'granted' | 'denied' | 'default' | 'unsupported' | 'iframe_blocked';
+export type NotificationStatus =
+  | 'granted'
+  | 'denied'
+  | 'default'
+  | 'unsupported'
+  | 'iframe_blocked';
 
 export function isInIframe(): boolean {
   if (typeof window === 'undefined') return false;
@@ -169,6 +248,11 @@ export function isInIframe(): boolean {
 }
 
 export function getNotificationStatus(): NotificationStatus {
+  // When running inside Capacitor Android APK with native LocalNotifications, default to 'default'
+  // synchronously until getNotificationStatusAsync() resolves the real OS permission.
+  if (getNativeLocalNotifications()) {
+    return 'default';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -178,7 +262,43 @@ export function getNotificationStatus(): NotificationStatus {
   return perm;
 }
 
+export async function getNotificationStatusAsync(): Promise<NotificationStatus> {
+  const native = getNativeLocalNotifications();
+  if (native) {
+    try {
+      const res = await native.checkPermissions();
+      if (res.display === 'granted') return 'granted';
+      if (res.display === 'denied') return 'denied';
+      return 'default';
+    } catch {
+      return 'default';
+    }
+  }
+  return getNotificationStatus();
+}
+
 export async function requestNotificationPermission(): Promise<NotificationStatus> {
+  // 1. Native Android APK path via Capacitor LocalNotifications (triggers real Android 13+ permission popup)
+  const native = getNativeLocalNotifications();
+  if (native) {
+    try {
+      const check = await native.checkPermissions();
+      if (check.display === 'granted') {
+        await ensureNativeChannel(native);
+        return 'granted';
+      }
+      const req = await native.requestPermissions();
+      if (req.display === 'granted') {
+        await ensureNativeChannel(native);
+        return 'granted';
+      }
+      return req.display === 'denied' ? 'denied' : 'default';
+    } catch {
+      return 'denied';
+    }
+  }
+
+  // 2. Web / PWA path
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -258,6 +378,34 @@ export function playCompletionChime(): void {
 }
 
 export async function showCompletionNotification(title: string, body: string): Promise<boolean> {
+  // 1. Native Android APK status-bar notification via Capacitor LocalNotifications
+  const native = getNativeLocalNotifications();
+  if (native) {
+    try {
+      const status = await native.checkPermissions();
+      if (status.display !== 'granted') return false;
+      await ensureNativeChannel(native);
+      nativeNotifSeq += 1;
+      await native.schedule({
+        notifications: [
+          {
+            id: nativeNotifSeq,
+            title,
+            body,
+            channelId: 'klipfoto_done',
+            smallIcon: 'ic_stat_klipfoto',
+            iconColor: '#2563EB',
+            schedule: {at: new Date(Date.now() + 180)},
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // 2. Web / PWA notification path
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 

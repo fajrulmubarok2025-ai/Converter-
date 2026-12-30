@@ -26,11 +26,11 @@ export const FamilyPhotoModal: React.FC<FamilyPhotoModalProps> = ({open, onClose
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-backdrop-in"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#131822] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-[28px] bg-white/95 dark:bg-[#0E131E]/95 border border-amber-200/40 dark:border-amber-300/20 shadow-[0_32px_80px_-20px_rgba(0,0,0,0.8)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Enlarged Permanent Family Photo */}
@@ -40,22 +40,23 @@ export const FamilyPhotoModal: React.FC<FamilyPhotoModalProps> = ({open, onClose
             alt={t.familyDefaultTitle}
             className="w-full aspect-square object-cover block"
           />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="absolute top-3 right-3 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
+            className="absolute top-3.5 right-3.5 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 active:scale-95 text-white flex items-center justify-center backdrop-blur-md border border-white/15 transition-all cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Permanent Caption */}
-        <div className="p-5 sm:p-6 space-y-1.5 text-center">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50 leading-snug">
+        <div className="p-6 space-y-2 text-center">
+          <h2 className="font-display text-xl font-bold text-slate-900 dark:text-amber-50 leading-snug">
             {t.familyDefaultTitle}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          <p className="text-sm text-slate-600 dark:text-slate-300/95 leading-relaxed">
             {t.familyDefaultMessage}
           </p>
         </div>

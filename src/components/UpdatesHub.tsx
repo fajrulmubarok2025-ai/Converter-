@@ -20,7 +20,7 @@ import {
   GITHUB_ACTIONS_APK_YAML,
 } from '../utils/githubTemplates';
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.3';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
 const REPO_STORAGE_KEY = 'klipfoto_github_repo';
 const DEFAULT_REPO = 'fajrulmubarok2025-ai/Converter-';
 
@@ -177,7 +177,7 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+        <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
           {t.updatesTitle}
         </h1>
         <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -187,7 +187,7 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Card 1: Direct Install & In-Place Auto Update */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-6 space-y-5">
+        <div className="cinema-card rounded-3xl p-6 space-y-5">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -288,7 +288,7 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
         </div>
 
         {/* Card 2: Real GitHub Releases APK Checker */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-6 space-y-5">
+        <div className="cinema-card rounded-3xl p-6 space-y-5">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
               <GitBranch className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -410,7 +410,7 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
       </div>
 
       {/* Section 3: Ready-to-use GitHub Actions APK Builder */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-6 space-y-6">
+      <div className="cinema-card rounded-3xl p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
@@ -440,14 +440,27 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
 
         <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
           {[t.builderStep1, t.builderStep2, t.builderStep3, t.builderStep4].map((step, i) => (
-            <li key={i} className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-4 space-y-1.5">
-              <div className="font-mono-num text-xs font-semibold text-blue-600 dark:text-blue-400">
+            <li key={i} className="rounded-2xl bg-slate-50/90 dark:bg-white/[0.04] border border-slate-200/60 dark:border-white/[0.06] p-4 space-y-1.5">
+              <div className="font-mono-num text-xs font-semibold text-blue-600 dark:text-sky-400">
                 0{i + 1}
               </div>
               <p className="leading-relaxed text-slate-700 dark:text-slate-300">{step}</p>
             </li>
           ))}
         </ol>
+
+        <div className="rounded-2xl border border-amber-200/80 dark:border-amber-500/25 bg-amber-50/70 dark:bg-amber-950/25 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200/95 leading-relaxed space-y-1.5">
+          <div className="font-semibold">
+            {t.githubLatestTag === 'Rilis Terbaru'
+              ? 'Supaya Update APK Permanen Tanpa Uninstall Selamanya'
+              : 'Permanent In-Place APK Updates (No Uninstall Ever)'}
+          </div>
+          <p className="text-xs opacity-90">
+            {t.githubLatestTag === 'Rilis Terbaru'
+              ? 'Cache GitHub Actions bisa kedaluwarsa setelah 7 hari atau berbeda antar tag/branch sehingga kunci tanda tangan berubah. Simpan 4 Secret ini sekali saja di GitHub Repo → Settings → Secrets and variables → Actions: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. Saat pertama kali beralih ke keystore baru, lakukan 1× uninstall terakhir; setelah itu semua update berikutnya selalu menimpa langsung tanpa uninstall.'
+              : 'GitHub Actions cache expires after 7 days or misses across branches/tags, causing key mismatch. Save these 4 Secrets once in GitHub Repo → Settings → Secrets and variables → Actions: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. Switching to a new keystore requires one final uninstall; every update after that installs cleanly in place.'}
+          </p>
+        </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="space-y-2">

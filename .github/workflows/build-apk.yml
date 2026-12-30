@@ -21,11 +21,11 @@ jobs:
 
       - name: Compute app version
         run: |
-          VERSION_CODE="${{ github.run_number }}"
+          VERSION_CODE=$((100 + ${{ github.run_number }}))
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
-            VERSION_NAME="1.0.${{ github.run_number }}"
+            VERSION_NAME="1.1.${{ github.run_number }}"
           fi
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
@@ -53,15 +53,15 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Setup Capacitor Android
+      - name: Setup Capacitor Android & native Local Notifications
         run: |
-          npm install --legacy-peer-deps --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          npm install --legacy-peer-deps --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/local-notifications@^7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Apply KlipFoto Android launcher icons
+      - name: Apply KlipFoto Android launcher & notification icons
         run: |
           if command -v convert >/dev/null 2>&1 && [ -f "public/pwa-512x512.png" ]; then
             for PAIR in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
@@ -78,7 +78,7 @@ jobs:
             cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#0D256E</color>
+              <color name="ic_launcher_background">#040A20</color>
           </resources>
           EOF
             mkdir -p android/app/src/main/res/mipmap-anydpi-v26
@@ -96,12 +96,66 @@ jobs:
               <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
           </adaptive-icon>
           EOF
-            echo "Launcher icons and adaptive icon XML updated."
-          else
-            echo "Skipping custom icon generation (convert or source PNG missing)."
           fi
 
-      - name: Configure version & Android permissions
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/ic_stat_klipfoto.xml << 'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFFFF"
+                  android:pathData="M7,5.2C7,3.9 8.4,3.1 9.5,3.8L19.4,10.1C20.4,10.7 20.4,12.2 19.4,12.8L9.5,19.1C8.4,19.8 7,19 7,17.7V5.2ZM10.4,8.6V14.3L14.9,11.45L10.4,8.6Z" />
+          </vector>
+          EOF
+
+      - name: Restore cached debug keystore (fallback when no Secret is set)
+        id: keystore_cache
+        if: ${{ env.HAS_SECRET_KEYSTORE != 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: klipfoto-debug-keystore-v2
+          restore-keys: |
+            klipfoto-debug-keystore-
+
+      - name: Configure permanent signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "Using permanent GitHub Secret signing keystore (updates will never require uninstall)."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/klipfoto-signing.jks
+            echo "SIGN_MODE=secret" >> "$GITHUB_ENV"
+            echo "SIGN_STORE_FILE=klipfoto-signing.jks" >> "$GITHUB_ENV"
+            echo "SIGN_STORE_PASS=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASS=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          else
+            if [ ! -f ~/.android/debug.keystore ]; then
+              echo "::warning::Keystore cache missed and ANDROID_KEYSTORE_BASE64 secret is not configured. Generating debug.keystore — future updates may require uninstall until GitHub Secrets are set."
+              keytool -genkey -v -keystore ~/.android/debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=KlipFoto,O=KlipFoto,C=ID"
+            else
+              echo "Reusing cached debug.keystore (SHA-256 will remain consistent while cache stays active)."
+            fi
+            cp ~/.android/debug.keystore android/app/klipfoto-signing.jks
+            echo "SIGN_MODE=cache" >> "$GITHUB_ENV"
+            echo "SIGN_STORE_FILE=klipfoto-signing.jks" >> "$GITHUB_ENV"
+            echo "SIGN_STORE_PASS=android" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASS=android" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure version, signing & Android permissions
         run: |
           node -e '
             const fs = require("fs");
@@ -110,17 +164,55 @@ jobs:
             if (!code || !/^\d+$/.test(code) || !name) {
               throw new Error(`Invalid version values: code=${code}, name=${name}`);
             }
+
             const gradlePath = "android/app/build.gradle";
             let gradle = fs.readFileSync(gradlePath, "utf8");
             gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${code}`);
             gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${name}"`);
+
+            const signingBlock = `
+    signingConfigs {
+        klipfoto {
+            storeFile file("${process.env.SIGN_STORE_FILE}")
+            storePassword "${process.env.SIGN_STORE_PASS}"
+            keyAlias "${process.env.SIGN_KEY_ALIAS}"
+            keyPassword "${process.env.SIGN_KEY_PASS}"
+        }
+    }
+`;
+            if (!gradle.includes("signingConfigs {")) {
+              gradle = gradle.replace("buildTypes {", signingBlock + "\n    buildTypes {");
+            } else if (!gradle.includes("klipfoto {")) {
+              gradle = gradle.replace(
+                "signingConfigs {",
+                `signingConfigs {\n        klipfoto {\n            storeFile file("${process.env.SIGN_STORE_FILE}")\n            storePassword "${process.env.SIGN_STORE_PASS}"\n            keyAlias "${process.env.SIGN_KEY_ALIAS}"\n            keyPassword "${process.env.SIGN_KEY_PASS}"\n        }`
+              );
+            }
+            if (/buildTypes\s*\{[\s\S]*?\bdebug\s*\{/.test(gradle)) {
+              gradle = gradle.replace(
+                /\bdebug\s*\{/,
+                "debug {\n            signingConfig signingConfigs.klipfoto"
+              );
+            } else {
+              gradle = gradle.replace(
+                "buildTypes {",
+                "buildTypes {\n        debug {\n            signingConfig signingConfigs.klipfoto\n        }"
+              );
+            }
+            if (/\brelease\s*\{/.test(gradle)) {
+              gradle = gradle.replace(
+                /\brelease\s*\{/,
+                "release {\n            signingConfig signingConfigs.klipfoto"
+              );
+            }
             fs.writeFileSync(gradlePath, gradle, "utf8");
-            console.log(`Patched build.gradle -> versionCode ${code}, versionName "${name}"`);
 
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
             const perms = [
               "android.permission.POST_NOTIFICATIONS",
+              "android.permission.VIBRATE",
+              "android.permission.WAKE_LOCK",
               "android.permission.READ_MEDIA_VIDEO",
               "android.permission.READ_MEDIA_IMAGES",
               "android.permission.READ_MEDIA_AUDIO",
@@ -133,33 +225,20 @@ jobs:
             }
           '
 
-      - name: Cache debug keystore for seamless updates
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: klipfoto-debug-keystore-v1
-
-      - name: Ensure debug keystore exists
-        run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
       - name: Build Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare versioned APK file
+      - name: Verify APK signing fingerprint & prepare release file
         run: |
           mkdir -p release-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-apk/KlipFoto-v${VERSION_NAME}.apk"
-          ls -lh release-apk/
+          APK_PATH="release-apk/KlipFoto-v${VERSION_NAME}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_PATH"
+          echo "=== APK Signing Certificate Fingerprint (mode: ${SIGN_MODE}) ==="
+          keytool -printcert -jarfile "$APK_PATH" | grep -E "Owner:|SHA256:|Valid from:" || true
+          rm -f android/app/klipfoto-signing.jks
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

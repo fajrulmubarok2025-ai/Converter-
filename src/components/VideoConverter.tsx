@@ -340,7 +340,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
             {t.converterTitle}
           </h1>
           <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -353,12 +353,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
           type="button"
           onClick={onEnableNotifications}
           disabled={notificationStatus === 'unsupported'}
-          className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium border transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
             notificationStatus === 'granted'
-              ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+              ? 'border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
               : notificationStatus === 'denied' || notificationStatus === 'iframe_blocked'
-                ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-900/40'
-                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                ? 'border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-900/40'
+                : 'cinema-card text-slate-700 dark:text-slate-200 hover:border-blue-500/40'
           }`}
           title={t.notificationDesc}
         >
@@ -396,10 +396,10 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               setIsDragging(false);
               handleFiles(e.dataTransfer.files);
             }}
-            className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center transition-colors ${
+            className={`rounded-3xl border-2 border-dashed p-7 sm:p-10 text-center transition-all duration-300 ${
               isDragging
-                ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30'
-                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131822]'
+                ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/35 scale-[1.01] shadow-[0_0_0_6px_rgba(37,99,235,0.12)]'
+                : 'border-slate-300/85 dark:border-white/[0.12] bg-white/80 dark:bg-[#0E131E]/75 backdrop-blur-md hover:border-blue-400/60 dark:hover:border-sky-400/35'
             }`}
           >
             <input
@@ -414,21 +414,21 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               }}
             />
 
-            <div className="mx-auto w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-4">
+            <div className="mx-auto w-15 h-15 rounded-2xl bg-gradient-to-br from-blue-500/15 to-sky-400/15 dark:from-blue-500/20 dark:to-sky-400/10 ring-1 ring-blue-500/20 dark:ring-sky-400/20 text-blue-600 dark:text-sky-400 flex items-center justify-center mb-4">
               <Upload className="w-6 h-6" />
             </div>
 
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">
               {t.dropVideoTitle}
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               {t.dropVideoHint}
             </p>
 
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="mt-5 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm font-medium transition-all cursor-pointer"
+              className="btn-cinema mt-6 inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-2.5 rounded-xl text-white text-sm font-semibold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{selectedItems.length > 0 ? t.addMoreFiles : t.chooseVideoBtn}</span>
@@ -437,7 +437,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
           {/* Selected Files Ready to Convert (with crop preview thumbnails & trim info) */}
           {selectedItems.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
+            <div className="cinema-card rounded-2xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden animate-card-enter">
               <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {t.selectedFiles} ({selectedItems.length})
@@ -595,12 +595,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             </div>
 
             {jobs.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] px-6 py-10 text-center">
+              <div className="cinema-card rounded-2xl px-6 py-10 text-center">
                 <p className="text-sm text-slate-500 dark:text-slate-400">{t.queueEmpty}</p>
                 <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">{t.bgHint}</p>
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
+              <div className="cinema-card rounded-2xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden">
                 {jobs.map((job) => {
                   const savedPct =
                     job.outputSize && job.sourceSize > 0
@@ -726,11 +726,11 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         job.status === 'loading_engine' ||
                         job.status === 'converting') && (
                         <div className="space-y-1.5">
-                          <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div className="relative h-2 w-full rounded-full bg-slate-100 dark:bg-white/[0.08] overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-blue-600 dark:bg-blue-500 transition-transform duration-200 origin-left"
+                              className="relative h-full rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-400 transition-transform duration-300 ease-out origin-left overflow-hidden progress-shimmer"
                               style={{
-                                transform: `scaleX(${Math.max(0.05, job.progress / 100)})`,
+                                transform: `scaleX(${Math.max(0.06, job.progress / 100)})`,
                               }}
                             />
                           </div>
@@ -789,7 +789,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
         </div>
 
         {/* Right: Settings Panel */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
+        <div className="lg:col-span-5 cinema-card rounded-3xl p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
           {/* One-Tap Scenario Presets */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -1092,7 +1092,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             type="button"
             disabled={selectedItems.length === 0}
             onClick={handleStart}
-            className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 text-white text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            className="w-full min-h-[48px] px-5 py-3 rounded-xl text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-white/[0.06] dark:disabled:text-slate-500 disabled:shadow-none disabled:bg-none btn-cinema"
           >
             {t.startConvertBg}
             {selectedItems.length > 0 ? ` (${selectedItems.length})` : ''}
@@ -1124,11 +1124,11 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       {/* Media Preview Modal */}
       {previewJob && previewJob.outputUrl && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-backdrop-in"
           onClick={() => setPreviewJob(null)}
         >
           <div
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#131822] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xl"
+            className="w-full max-w-2xl rounded-3xl bg-white/95 dark:bg-[#0E131E]/95 border border-slate-200/80 dark:border-white/[0.08] overflow-hidden shadow-2xl animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">

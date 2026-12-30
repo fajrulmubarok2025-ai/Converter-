@@ -3,104 +3,170 @@
 
 @layer base {
   :root {
-    color-scheme: light;
-    --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --surface-canvas: #f4f6fa;
+    --surface-panel: #ffffff;
+    --surface-subtle: #edf1f7;
+    --border-hairline: rgba(15, 23, 42, 0.08);
+    --text-primary: #0b1220;
+    --text-secondary: #53627a;
+    --accent-primary: #1a56db;
+    --accent-glow: rgba(37, 99, 235, 0.28);
   }
 
-  :root.dark {
-    color-scheme: dark;
+  .dark {
+    --surface-canvas: #060910;
+    --surface-panel: #0e131e;
+    --surface-subtle: #151c2c;
+    --border-hairline: rgba(255, 255, 255, 0.075);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --accent-primary: #3b82f6;
+    --accent-glow: rgba(56, 189, 248, 0.22);
   }
 
   html {
-    font-family: var(--font-sans);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
     scroll-behavior: smooth;
   }
 
-  body {
-    overflow-x: hidden;
+  h1,
+  h2,
+  .font-display {
+    font-family: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.025em;
   }
 
   button,
   a,
   select,
-  input[type="range"] {
-    outline-color: #2563eb;
-  }
-
-  .font-mono-num {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+  input[type='range'] {
+    touch-action: manipulation;
   }
 }
 
-/* Tactile clean range sliders */
-input[type="range"].studio-slider {
+/* Subtle cinematic ambient backdrop lighting */
+.cinema-backdrop {
+  background-color: var(--surface-canvas);
+  background-image:
+    radial-gradient(62% 48% at 18% -6%, rgba(37, 99, 235, 0.085), transparent 68%),
+    radial-gradient(48% 42% at 88% 4%, rgba(56, 189, 248, 0.055), transparent 65%);
+}
+
+.dark .cinema-backdrop {
+  background-color: var(--surface-canvas);
+  background-image:
+    radial-gradient(65% 50% at 16% -10%, rgba(29, 78, 216, 0.16), transparent 68%),
+    radial-gradient(50% 45% at 86% 2%, rgba(56, 189, 248, 0.08), transparent 65%),
+    radial-gradient(45% 40% at 50% 105%, rgba(245, 208, 138, 0.04), transparent 70%);
+}
+
+/* Elevated glass panel surface */
+.cinema-card {
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -18px rgba(15, 23, 42, 0.14);
+}
+
+.dark .cinema-card {
+  background-color: rgba(14, 19, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 20px 44px -22px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+/* Premium optical gradient button */
+.btn-cinema {
+  background-image: linear-gradient(135deg, #2563eb 0%, #1d4ed8 55%, #0f3ca8 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.22) inset,
+    0 8px 22px -6px rgba(37, 99, 235, 0.5);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.btn-cinema:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.28) inset,
+    0 12px 28px -6px rgba(37, 99, 235, 0.6);
+}
+
+.btn-cinema:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle checkerboard behind transparent photo canvases */
+.canvas-checker {
+  background-image:
+    linear-gradient(45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Precision range sliders */
+input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 6px;
+  height: 5px;
   border-radius: 9999px;
-  background: #e2e8f0;
+  background: #dbe3ee;
+  outline: none;
+}
+
+.dark input[type='range'].studio-slider {
+  background: #232d42;
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb:active {
+  transform: scale(1.16);
+}
+
+input[type='range'].studio-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
   cursor: pointer;
 }
 
-.dark input[type="range"].studio-slider {
-  background: #273142;
-}
-
-input[type="range"].studio-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  background: #2563eb;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-  transition: transform 0.12s ease;
-}
-
-.dark input[type="range"].studio-slider::-webkit-slider-thumb {
-  background: #3b82f6;
-  border-color: #0b0e14;
-}
-
-input[type="range"].studio-slider::-webkit-slider-thumb:active {
-  transform: scale(1.12);
-}
-
-input[type="range"].studio-slider::-moz-range-thumb {
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  background: #2563eb;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-}
-
-.dark input[type="range"].studio-slider::-moz-range-thumb {
-  background: #3b82f6;
-  border-color: #0b0e14;
-}
-
-/* Safe area helper for mobile bottom nav */
+/* Safe area padding helper for mobile bottom bar */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* Checkerboard transparency backdrop for PNG photo editor previews */
-.canvas-checker {
-  background-image:
-    linear-gradient(45deg, rgba(148, 163, 184, 0.18) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(148, 163, 184, 0.18) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.18) 75%),
-    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.18) 75%);
-  background-size: 20px 20px;
-  background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
-}
-
-/* Thin subtle scrollbars for mobile/desktop toolbars */
+/* Hide scrollbars cleanly where horizontal scrolling is intentional */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -109,12 +175,116 @@ input[type="range"].studio-slider::-moz-range-thumb {
   scrollbar-width: none;
 }
 
+/* Compositor-only cinematic motion keyframes */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes gentlePulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-page-enter {
+  animation: fadeSlideUp 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-card-enter {
+  animation: fadeSlideUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-backdrop-in {
+  animation: modalBackdropIn 220ms ease-out both;
+}
+
+.animate-modal-in {
+  animation: modalPopIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: toastSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 100%
+  );
+  animation: shimmerSweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-gentle-pulse {
+  animation: gentlePulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+  .animate-page-enter,
+  .animate-card-enter,
+  .animate-backdrop-in,
+  .animate-modal-in,
+  .animate-toast-in,
+  .animate-gentle-pulse,
+  .progress-shimmer::after {
+    animation: none !important;
+  }
+  * {
     transition-duration: 0.01ms !important;
   }
 }

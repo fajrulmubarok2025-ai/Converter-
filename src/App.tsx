@@ -35,6 +35,7 @@ import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
 import {runMediaConversion} from './utils/converterEngine';
 import {
   getNotificationStatus,
+  getNotificationStatusAsync,
   playCompletionChime,
   requestNotificationPermission,
   showCompletionNotification,
@@ -173,10 +174,12 @@ export default function App() {
     setHistory((prev) => [item, ...prev.slice(0, 59)]);
   }, []);
 
-  // Sync notification permission automatically when user changes browser settings or returns to tab
+  // Sync notification permission automatically (supports both native Android Capacitor & Web browsers)
   useEffect(() => {
-    const syncPermission = () => {
-      const next = getNotificationStatus();
+    let cancelled = false;
+    const syncPermission = async () => {
+      const next = await getNotificationStatusAsync();
+      if (cancelled) return;
       setNotificationStatus((prev) => {
         if (prev !== 'granted' && next === 'granted') {
           setNotifHelpOpen(false);
@@ -186,32 +189,36 @@ export default function App() {
       });
     };
 
+    syncPermission().catch(() => {});
+
     const handleVisibility = () => {
       if (!document.hidden) {
         unreadDoneRef.current = 0;
         document.title = baseTitleRef.current;
-        syncPermission();
+        syncPermission().catch(() => {});
       }
     };
 
     const handleFocus = () => {
       unreadDoneRef.current = 0;
       document.title = baseTitleRef.current;
-      syncPermission();
+      syncPermission().catch(() => {});
     };
 
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    let cancelled = false;
     let permStatus: PermissionStatus | null = null;
+    const onPermChange = () => {
+      syncPermission().catch(() => {});
+    };
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
       navigator.permissions
         .query({name: 'notifications' as PermissionName})
         .then((status) => {
           if (cancelled) return;
           permStatus = status;
-          permStatus.addEventListener('change', syncPermission);
+          permStatus.addEventListener('change', onPermChange);
         })
         .catch(() => {});
     }
@@ -220,12 +227,12 @@ export default function App() {
       cancelled = true;
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
-      permStatus?.removeEventListener('change', syncPermission);
+      permStatus?.removeEventListener('change', onPermChange);
     };
   }, [showToast]);
 
   const handleEnableNotifications = useCallback(async () => {
-    const current = getNotificationStatus();
+    const current = await getNotificationStatusAsync();
     if (current === 'granted') {
       setNotificationStatus('granted');
       const activeT = translations[langRef.current];
@@ -256,8 +263,8 @@ export default function App() {
     }
   }, [showToast]);
 
-  const handleRecheckNotifications = useCallback(() => {
-    const status = getNotificationStatus();
+  const handleRecheckNotifications = useCallback(async () => {
+    const status = await getNotificationStatusAsync();
     setNotificationStatus(status);
     const activeT = translations[langRef.current];
     if (status === 'granted') {
@@ -498,15 +505,15 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Top Bar Contract: Zone 1 Brand — Zone 2 Nav links — Zone 3 Primary Action */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/90 dark:bg-[#0B0E14]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
+    <div className="min-h-screen flex flex-col cinema-backdrop text-slate-900 dark:text-slate-100 transition-colors duration-300">
+      {/* Top Bar Contract: Zone 1 Brand — Zone 2 Nav links — Zone 3 Family Photo + Settings */}
+      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/82 dark:bg-[#060910]/82 backdrop-blur-xl border-b border-slate-200/75 dark:border-white/[0.065]">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Single text element wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('converter')}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-80"
           >
             {t.appName}
           </button>
@@ -520,27 +527,32 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative py-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'border-blue-600 dark:border-blue-500 text-slate-900 dark:text-white'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   {item.label}
                   {item.id === 'converter' && activeJobsCount > 0 ? ` (${activeJobsCount})` : ''}
+                  <span
+                    className={`pointer-events-none absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-full bg-gradient-to-r from-blue-500 to-sky-400 transition-all duration-300 ${
+                      active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                    }`}
+                  />
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Small photo icon + Settings */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Permanent Family Photo Icon + Settings */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setFamilyModalOpen(true)}
               aria-label={t.familyIconLabel}
               title={t.familyIconLabel}
-              className="w-[38px] h-[38px] rounded-full overflow-hidden border-2 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 active:scale-95 transition-all shadow-sm shrink-0 cursor-pointer"
+              className="w-[38px] h-[38px] rounded-full overflow-hidden ring-2 ring-amber-400/50 dark:ring-amber-300/45 hover:ring-blue-500 dark:hover:ring-sky-400 hover:scale-105 active:scale-95 transition-all duration-200 shadow-md shrink-0 cursor-pointer"
             >
               <img
                 src={FAMILY_PHOTO_URL}
@@ -552,7 +564,7 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={t.settingsTitle}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-200/80 dark:border-white/[0.09] bg-white/90 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/[0.08] active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Settings className="w-4 h-4" />
               <span className="hidden sm:inline">{t.settingsTitle}</span>
@@ -563,7 +575,7 @@ export default function App() {
 
       {/* Subtle in-app install bar when browser offers PWA installation */}
       {isInstallable && !isInstalled && activeTab !== 'updates' && (
-        <div className="bg-blue-50 dark:bg-blue-950/40 border-b border-blue-200/70 dark:border-blue-900/50 px-4 py-2">
+        <div className="bg-blue-50/90 dark:bg-blue-950/35 border-b border-blue-200/60 dark:border-blue-500/20 px-4 py-2 backdrop-blur-md">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs sm:text-sm">
             <span className="text-blue-900 dark:text-blue-200 font-medium truncate">
               {t.pwaInstallTitle}
@@ -571,7 +583,7 @@ export default function App() {
             <button
               type="button"
               onClick={install}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-cinema inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-lg text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{t.installApp}</span>
@@ -582,13 +594,13 @@ export default function App() {
 
       {/* Auto-update banner when a new Service Worker version is ready */}
       {needRefresh && (
-        <div className="bg-blue-600 text-white px-4 py-2.5">
+        <div className="btn-cinema text-white px-4 py-2.5">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-xs sm:text-sm">
             <span className="font-medium truncate">{t.updateStatusAvailable}</span>
             <button
               type="button"
               onClick={() => updateServiceWorker(true)}
-              className="min-h-[32px] px-3 rounded-lg bg-white text-blue-700 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-blue-50"
+              className="min-h-[32px] px-3.5 rounded-lg bg-white text-blue-700 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-blue-50 active:scale-95 transition-all"
             >
               {t.applyUpdateBtn}
             </button>
@@ -601,15 +613,18 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('converter')}
-          className="w-full bg-slate-900 dark:bg-slate-800 text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full bg-slate-900/95 dark:bg-blue-950/70 border-b border-white/[0.06] text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer hover:bg-slate-800 transition-colors"
         >
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
           <span>{t.processingCount.replace('{count}', String(activeJobsCount))}</span>
         </button>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 md:py-8">
+      {/* Main Content Area with smooth entrance per tab */}
+      <main
+        key={activeTab}
+        className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 md:py-9 animate-page-enter"
+      >
         {activeTab === 'converter' && (
           <VideoConverter
             t={t}
@@ -652,8 +667,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (Thumb-zone navigation) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0B0E14]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe">
+      {/* Mobile Fixed Bottom Tab Bar (Thumb-zone glass navigation) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/88 dark:bg-[#060910]/88 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.07] pb-safe">
         <div className="grid grid-cols-4 h-16 items-center">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -663,14 +678,19 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center min-h-[48px] transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center min-h-[48px] transition-all active:scale-95 cursor-pointer ${
                   active
-                    ? 'text-blue-600 dark:text-blue-400'
+                    ? 'text-blue-600 dark:text-sky-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="w-[22px] h-[22px]" />
-                <span className="text-[11px] font-medium mt-0.5 leading-none">
+                <span
+                  className={`absolute top-0 w-7 h-[2.5px] rounded-full bg-gradient-to-r from-blue-500 to-sky-400 transition-all duration-300 ${
+                    active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'
+                  }`}
+                />
+                <Icon className="w-[21px] h-[21px]" />
+                <span className="text-[11px] font-medium mt-1 leading-none">
                   {item.mobileLabel}
                 </span>
               </button>
@@ -681,7 +701,7 @@ export default function App() {
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 text-white px-3.5 py-2 text-xs font-medium shadow-lg">
+        <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 backdrop-blur-md text-white px-3.5 py-2 text-xs font-medium shadow-xl animate-toast-in">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>{t.offlineNotice}</span>
         </div>
@@ -689,7 +709,7 @@ export default function App() {
 
       {/* Transient Toast */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-3 text-sm font-medium shadow-xl">
+        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-2xl bg-slate-900/95 dark:bg-white/95 backdrop-blur-md text-white dark:text-slate-900 border border-white/10 dark:border-slate-200 px-4 py-3 text-sm font-medium shadow-2xl animate-toast-in">
           {toast}
         </div>
       )}

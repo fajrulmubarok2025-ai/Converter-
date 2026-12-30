@@ -28,7 +28,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
             {t.historyTitle}
           </h1>
           <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400">
@@ -50,26 +50,26 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
       {/* Summary metrics row */}
       <div className="grid grid-cols-2 gap-4 max-w-xl">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-5">
+        <div className="cinema-card rounded-2xl p-5">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.historyTotalFiles}
           </div>
-          <div className="mt-1 text-2xl font-bold font-mono-num text-slate-900 dark:text-slate-50">
+          <div className="mt-1 font-display text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
             {records.length}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-5">
+        <div className="cinema-card rounded-2xl p-5">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.historyTotalSaved}
           </div>
-          <div className="mt-1 text-2xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400">
+          <div className="mt-1 font-display text-3xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400">
             {formatBytes(totalSaved)}
           </div>
         </div>
       </div>
 
       {records.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] px-6 py-12 text-center space-y-5">
+        <div className="cinema-card rounded-3xl px-6 py-12 text-center space-y-5">
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {t.historyEmpty}
           </p>
@@ -77,21 +77,21 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('converter')}
-              className="min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+              className="btn-cinema min-h-[44px] px-5 rounded-xl text-white text-sm font-semibold cursor-pointer"
             >
               {t.historyGoVideo}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('photo')}
-              className="min-h-[44px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="min-h-[44px] px-5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] text-slate-800 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-white/[0.06] active:scale-[0.97] transition-all cursor-pointer"
             >
               {t.historyGoPhoto}
             </button>
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
+        <div className="cinema-card rounded-3xl divide-y divide-slate-100 dark:divide-white/[0.06] overflow-hidden">
           {records.map((item) => {
             const Icon =
               item.kind === 'photo'
