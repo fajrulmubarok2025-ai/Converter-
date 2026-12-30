@@ -1,0 +1,6 @@
+{
+  "name": "KlipFoto",
+  "description": "Konverter video cepat (MP4, MKV, MP3), editor foto lengkap dengan undo/redo, notifikasi latar belakang, mode gelap otomatis, kirim WhatsApp, serta pembaruan otomatis PWA & panduan APK GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

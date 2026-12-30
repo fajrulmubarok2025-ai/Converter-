@@ -1,0 +1,136 @@
+export type AppTab = 'converter' | 'photo' | 'history' | 'updates';
+
+export type LanguageCode = 'id' | 'en' | 'ms' | 'es';
+
+export type ThemePreference = 'auto' | 'light' | 'dark';
+
+export type OutputFormat = 'mp4' | 'mkv' | 'webm' | 'mov' | 'mp3';
+
+export type CompressionPreset = 'balanced' | 'compact' | 'whatsapp' | 'high';
+
+export type ResolutionOption = 'original' | '1080' | '720' | '480';
+
+export type AudioBitrateOption = '128' | '192' | '256' | '320';
+
+export interface ConversionJob {
+  id: string;
+  fileName: string;
+  sourceSize: number;
+  sourceType: string;
+  outputFormat: OutputFormat;
+  outputFileName: string;
+  compression: CompressionPreset;
+  resolution: ResolutionOption;
+  audioBitrate: AudioBitrateOption;
+  status: 'queued' | 'loading_engine' | 'converting' | 'completed' | 'error';
+  engineUsed?: 'ffmpeg' | 'lamejs' | 'browser';
+  progress: number; // 0..100
+  statusDetail?: string;
+  outputBlob?: Blob;
+  outputUrl?: string;
+  outputSize?: number;
+  createdAt: number;
+  completedAt?: number;
+  errorMessage?: string;
+}
+
+export interface HistoryRecord {
+  id: string;
+  kind: 'video' | 'audio' | 'photo';
+  originalName: string;
+  outputName: string;
+  format: string;
+  originalSize: number;
+  outputSize: number;
+  dimensions?: string;
+  timestamp: number;
+}
+
+export type FilterPresetId =
+  | 'original'
+  | 'vivid'
+  | 'warm'
+  | 'cool'
+  | 'vintage'
+  | 'bw'
+  | 'dramatic'
+  | 'matte'
+  | 'golden'
+  | 'soft';
+
+export interface ColorAdjustments {
+  brightness: number; // -100 to 100
+  contrast: number; // -100 to 100
+  saturation: number; // -100 to 100
+  warmth: number; // -100 to 100
+  exposure: number; // -100 to 100
+  vignette: number; // 0 to 100
+  blur: number; // 0 to 10
+}
+
+export interface CropRect {
+  x: number; // normalized 0..1
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TextLayer {
+  id: string;
+  type: 'text';
+  text: string;
+  x: number; // normalized 0..1 of output
+  y: number;
+  fontSize: number; // relative px at 1000px width
+  color: string;
+  bgColor: string; // '' for transparent
+  fontFamily: string;
+  bold: boolean;
+  rotation: number;
+}
+
+export interface StickerLayer {
+  id: string;
+  type: 'sticker';
+  content: string; // emoji or short label
+  label?: boolean; // styled badge sticker vs emoji sticker
+  bgColor?: string;
+  textColor?: string;
+  x: number; // normalized 0..1
+  y: number;
+  scale: number; // 0.5..3.0
+  rotation: number;
+}
+
+export type EditorLayer = TextLayer | StickerLayer;
+
+export interface PhotoEditState {
+  filter: FilterPresetId;
+  filterIntensity: number; // 0..100
+  adjustments: ColorAdjustments;
+  rotation90: number; // 0, 90, 180, 270
+  straighten: number; // -45 to 45
+  flipX: boolean;
+  flipY: boolean;
+  crop: CropRect;
+  aspectPreset: string; // 'free' | '1:1' | '4:5' | '16:9' | '9:16' | '4:3'
+  layers: EditorLayer[];
+}
+
+export interface GitHubReleaseAsset {
+  id: number;
+  name: string;
+  size: number;
+  download_count: number;
+  browser_download_url: string;
+  content_type: string;
+}
+
+export interface GitHubReleaseInfo {
+  tag_name: string;
+  name: string;
+  published_at: string;
+  body: string;
+  html_url: string;
+  assets: GitHubReleaseAsset[];
+}
