@@ -19,6 +19,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Compute app version
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="1.0.${{ github.run_number }}"
+          fi
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VITE_APP_VERSION=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Building KlipFoto v${VERSION_NAME} (code ${VERSION_CODE})"
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -48,18 +61,48 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Apply KlipFoto Android launcher icons
+        run: |
+          if command -v convert >/dev/null 2>&1 && [ -f "public/pwa-512x512.png" ]; then
+            for PAIR in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=":" read -r DENSITY SIZE FG_SIZE <<< "$PAIR"
+              DIR="android/app/src/main/res/mipmap-${DENSITY}"
+              mkdir -p "$DIR"
+              convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
+              convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_round.png"
+              if [ -f "public/pwa-maskable-512x512.png" ]; then
+                convert public/pwa-maskable-512x512.png -resize "${FG_SIZE}x${FG_SIZE}" "$DIR/ic_launcher_foreground.png"
+              fi
+            done
+            mkdir -p android/app/src/main/res/values
+            cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#0D256E</color>
+          </resources>
+          EOF
+            mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+            cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+            cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+            echo "Launcher icons and adaptive icon XML updated."
+          else
+            echo "Skipping custom icon generation (convert or source PNG missing)."
+          fi
+
       - name: Configure version & Android permissions
         run: |
-          VERSION_CODE="${{ github.run_number }}"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION_NAME="${GITHUB_REF_NAME#v}"
-          else
-            VERSION_NAME="1.0.${{ github.run_number }}"
-          fi
-          export VERSION_NAME VERSION_CODE
-          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-
           node -e '
             const fs = require("fs");
             const code = process.env.VERSION_CODE;

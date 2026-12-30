@@ -1,8 +1,17 @@
 import {FFmpeg} from '@ffmpeg/ffmpeg';
 import {fetchFile, toBlobURL} from '@ffmpeg/util';
 import {Mp3Encoder} from '@breezystack/lamejs';
-import type {AudioBitrateOption, CompressionPreset, OutputFormat, ResolutionOption} from '../types';
+import type {
+  AspectRatioOption,
+  AudioBitrateOption,
+  CompressionPreset,
+  CropFitMode,
+  OutputFormat,
+  ResolutionOption,
+  SpeedOption,
+} from '../types';
 import {stripExtension} from './mediaUtils';
+import {computeAspectGeometry, parseAspectRatio} from './videoMeta';
 
 export interface ConversionRequest {
   file: File;
@@ -10,6 +19,16 @@ export interface ConversionRequest {
   compression: CompressionPreset;
   resolution: ResolutionOption;
   audioBitrate: AudioBitrateOption;
+  muteAudio?: boolean;
+  aspectRatio?: AspectRatioOption;
+  cropMode?: CropFitMode;
+  cropOffsetX?: number;
+  cropOffsetY?: number;
+  trimStart?: number;
+  trimEnd?: number;
+  speed?: SpeedOption;
+  srcWidth?: number;
+  srcHeight?: number;
   onStatus: (status: 'loading_engine' | 'converting', detail?: string) => void;
   onProgress: (progress: number) => void;
 }
@@ -120,6 +139,9 @@ async function extractMp3Locally(req: ConversionRequest): Promise<ConversionResu
   const rightData = channels > 1 ? audioBuffer.getChannelData(1) : leftData;
 
   const totalSamples = leftData.length;
+  if (totalSamples === 0) {
+    throw new Error('Audio track is empty.');
+  }
   const blockSize = 1152;
   const chunks: Uint8Array[] = [];
 
@@ -163,6 +185,9 @@ async function extractMp3Locally(req: ConversionRequest): Promise<ConversionResu
   });
 
   const blob = new Blob(blobParts, {type: 'audio/mpeg'});
+  if (blob.size === 0) {
+    throw new Error('Encoded MP3 output is empty.');
+  }
   return {
     blob,
     outputFileName: `${stripExtension(req.file.name)}.mp3`,
@@ -185,27 +210,32 @@ async function convertVideoLocally(req: ConversionRequest): Promise<ConversionRe
   video.muted = false;
   video.crossOrigin = 'anonymous';
 
+  let stream: MediaStream | undefined;
+  let audioSourceStream: MediaStream | undefined;
+  let rafId = 0;
+  let fallbackTimer = 0;
+
   try {
     await new Promise<void>((resolve, reject) => {
       video.onloadedmetadata = () => resolve();
       video.onerror = () => reject(new Error('Could not decode video file in browser.'));
     });
 
-    const srcW = video.videoWidth || 640;
-    const srcH = video.videoHeight || 360;
-    const maxHeightMap: Record<ResolutionOption, number> = {
-      original: srcH,
-      '1080': 1080,
-      '720': 720,
-      '480': 480,
-    };
-    const effectiveMaxH =
-      req.compression === 'whatsapp' && req.resolution === 'original'
-        ? Math.min(srcH, 720)
-        : maxHeightMap[req.resolution];
-    const scale = effectiveMaxH < srcH ? effectiveMaxH / srcH : 1;
-    const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
-    const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
+    const srcW = video.videoWidth || req.srcWidth || 640;
+    const srcH = video.videoHeight || req.srcHeight || 360;
+    const aspectRatio = req.aspectRatio || 'original';
+    const cropMode = req.cropMode || 'fill';
+    const geo = computeAspectGeometry(
+      srcW,
+      srcH,
+      aspectRatio,
+      cropMode,
+      req.cropOffsetX ?? 0.5,
+      req.cropOffsetY ?? 0.5,
+      req.resolution,
+      req.compression === 'whatsapp',
+    );
+    const {outW, outH} = geo;
 
     const canvas = document.createElement('canvas');
     canvas.width = outW;
@@ -213,27 +243,36 @@ async function convertVideoLocally(req: ConversionRequest): Promise<ConversionRe
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
-    const stream = canvas.captureStream(30);
-
-    // Try attaching audio track from the playing video element
-    const captureVideo = video as HTMLVideoElement & {
-      captureStream?: () => MediaStream;
-      mozCaptureStream?: () => MediaStream;
-    };
-    try {
-      const videoStream = captureVideo.captureStream?.() || captureVideo.mozCaptureStream?.();
-      if (videoStream) {
-        videoStream.getAudioTracks().forEach((track) => stream.addTrack(track));
+    stream = canvas.captureStream(30);
+    // Try attaching audio track from the playing video element unless muted
+    if (!req.muteAudio) {
+      const captureVideo = video as HTMLVideoElement & {
+        captureStream?: () => MediaStream;
+        mozCaptureStream?: () => MediaStream;
+      };
+      try {
+        audioSourceStream = captureVideo.captureStream?.() || captureVideo.mozCaptureStream?.();
+        if (audioSourceStream) {
+          audioSourceStream.getAudioTracks().forEach((track) => stream?.addTrack(track));
+        }
+      } catch {
+        // Audio track attach optional if restricted
       }
-    } catch {
-      // Audio track attach optional if restricted
     }
 
+    const hasAudio = stream.getAudioTracks().length > 0;
     const mimeCandidates =
       req.outputFormat === 'mp4'
-        ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-        : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
-    const selectedMime = mimeCandidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || 'video/webm';
+        ? hasAudio
+          ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+          : ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+        : hasAudio
+          ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+          : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    const supportedMime = mimeCandidates.find(
+      (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m),
+    );
+    const selectedMime = supportedMime || 'video/webm';
     const actualFormat: OutputFormat = selectedMime.includes('mp4') ? 'mp4' : 'webm';
 
     const videoBitsMap: Record<CompressionPreset, number> = {
@@ -243,11 +282,13 @@ async function convertVideoLocally(req: ConversionRequest): Promise<ConversionRe
       whatsapp: 900_000,
     };
 
-    const recorder = new MediaRecorder(stream, {
-      mimeType: selectedMime,
+    const recorderOptions: MediaRecorderOptions = {
       videoBitsPerSecond: videoBitsMap[req.compression],
-      audioBitsPerSecond: 128_000,
-    });
+      ...(hasAudio ? {audioBitsPerSecond: 128_000} : {}),
+      ...(supportedMime ? {mimeType: supportedMime} : {}),
+    };
+
+    const recorder = new MediaRecorder(stream, recorderOptions);
 
     const recordedChunks: Blob[] = [];
     recorder.ondataavailable = (ev) => {
@@ -255,34 +296,119 @@ async function convertVideoLocally(req: ConversionRequest): Promise<ConversionRe
     };
 
     const donePromise = new Promise<Blob>((resolve, reject) => {
-      recorder.onstop = () => resolve(new Blob(recordedChunks, {type: selectedMime.split(';')[0]}));
+      recorder.onstop = () => {
+        const outType = (recorder.mimeType || selectedMime).split(';')[0] || getMimeType(actualFormat);
+        resolve(new Blob(recordedChunks, {type: outType}));
+      };
       recorder.onerror = () => reject(new Error('MediaRecorder failed during conversion.'));
     });
 
-    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
-    let rafId = 0;
+    const totalDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
+    const trimStart = Math.max(0, Math.min(totalDuration - 0.1, req.trimStart ?? 0));
+    const trimEnd =
+      req.trimEnd && req.trimEnd > trimStart && req.trimEnd <= totalDuration
+        ? req.trimEnd
+        : totalDuration;
+    const clipDuration = Math.max(0.2, trimEnd - trimStart);
+    const speed = req.speed && req.speed >= 0.5 && req.speed <= 2 ? req.speed : 1;
+
+    const paintFrame = () => {
+      if (cropMode === 'fit' && aspectRatio !== 'original') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, outW, outH);
+      }
+      ctx.drawImage(video, geo.sx, geo.sy, geo.sw, geo.sh, geo.dx, geo.dy, geo.dw, geo.dh);
+    };
+
+    const drawFrame = () => {
+      if (video.ended) return;
+      paintFrame();
+      const elapsed = Math.max(0, video.currentTime - trimStart);
+      const pct = Math.min(98, Math.round((elapsed / clipDuration) * 100));
+      req.onProgress(pct);
+    };
 
     const drawLoop = () => {
       if (video.paused || video.ended) return;
-      ctx.drawImage(video, 0, 0, outW, outH);
-      const pct = Math.min(98, Math.round((video.currentTime / duration) * 100));
-      req.onProgress(pct);
+      drawFrame();
       rafId = requestAnimationFrame(drawLoop);
     };
 
-    recorder.start(250);
-    video.currentTime = 0;
-    await video.play();
-    drawLoop();
+    video.playbackRate = speed;
+    if (trimStart > 0.05) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 1200);
+        const onSeeked = () => {
+          window.clearTimeout(timer);
+          video.removeEventListener('seeked', onSeeked);
+          resolve();
+        };
+        video.addEventListener('seeked', onSeeked);
+        video.currentTime = trimStart;
+      });
+    } else {
+      video.currentTime = 0;
+    }
 
-    await new Promise<void>((resolve) => {
-      video.onended = () => resolve();
+    recorder.start(250);
+    try {
+      if (req.muteAudio) video.muted = true;
+      await video.play();
+    } catch {
+      // Mobile browsers / WebViews often block unmuted play() without a direct gesture
+      video.muted = true;
+      await video.play();
+    }
+
+    drawFrame();
+    drawLoop();
+    // Backup timer keeps frames flowing if rAF is throttled in a background tab
+    fallbackTimer = window.setInterval(drawFrame, 100);
+
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        video.removeEventListener('ended', onEnded);
+        video.removeEventListener('error', onError);
+        video.removeEventListener('timeupdate', onTimeUpdate);
+      };
+      const onEnded = () => {
+        cleanup();
+        resolve();
+      };
+      const onTimeUpdate = () => {
+        if (video.currentTime >= trimEnd - 0.02) {
+          video.pause();
+          cleanup();
+          resolve();
+        }
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error('Video playback failed during conversion.'));
+      };
+      video.addEventListener('ended', onEnded);
+      video.addEventListener('error', onError);
+      video.addEventListener('timeupdate', onTimeUpdate);
+      if (video.ended || video.currentTime >= trimEnd - 0.02) {
+        onEnded();
+      }
     });
 
     cancelAnimationFrame(rafId);
-    ctx.drawImage(video, 0, 0, outW, outH);
-    recorder.stop();
+    window.clearInterval(fallbackTimer);
+    paintFrame();
+    try {
+      if (recorder.state === 'recording') {
+        recorder.requestData();
+        recorder.stop();
+      }
+    } catch {
+      // Ignore if recorder already stopped
+    }
     const blob = await donePromise;
+    if (blob.size === 0) {
+      throw new Error('Converted video output is empty.');
+    }
     req.onProgress(100);
 
     return {
@@ -292,6 +418,10 @@ async function convertVideoLocally(req: ConversionRequest): Promise<ConversionRe
       engineUsed: 'browser',
     };
   } finally {
+    cancelAnimationFrame(rafId);
+    window.clearInterval(fallbackTimer);
+    stream?.getTracks().forEach((t) => t.stop());
+    audioSourceStream?.getTracks().forEach((t) => t.stop());
     video.pause();
     video.src = '';
     URL.revokeObjectURL(url);
@@ -315,18 +445,49 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
   ff.on('progress', onProgressHandler);
 
   const unique = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const extMatch = req.file.name.includes('.') ? req.file.name.slice(req.file.name.lastIndexOf('.')) : '.mp4';
+  const rawExt = req.file.name.includes('.') ? req.file.name.slice(req.file.name.lastIndexOf('.')) : '';
+  const extMatch = /^\.[a-z0-9]{1,5}$/i.test(rawExt) ? rawExt.toLowerCase() : '.mp4';
   const inputName = `in_${unique}${extMatch}`;
   const outName = `out_${unique}.${req.outputFormat}`;
+  const isAudioInput = req.file.type.startsWith('audio/');
 
   try {
     req.onStatus('converting');
     await ff.writeFile(inputName, await fetchFile(req.file));
 
-    const args: string[] = ['-i', inputName];
+    const args: string[] = [];
+    const hasTrimStart = typeof req.trimStart === 'number' && req.trimStart > 0.05;
+    const hasTrimEnd =
+      typeof req.trimEnd === 'number' && req.trimEnd > (hasTrimStart ? req.trimStart! : 0) + 0.1;
+
+    if (hasTrimStart) {
+      args.push('-ss', req.trimStart!.toFixed(2));
+    }
+    args.push('-i', inputName);
+    if (hasTrimEnd) {
+      const clipLen = req.trimEnd! - (hasTrimStart ? req.trimStart! : 0);
+      if (clipLen > 0.1) {
+        args.push('-t', clipLen.toFixed(2));
+      }
+    }
+
+    const speed = req.speed && req.speed >= 0.5 && req.speed <= 2 ? req.speed : 1;
+    const aspectRatio = req.aspectRatio || 'original';
+    const targetRatio = parseAspectRatio(aspectRatio);
+    const cropMode = req.cropMode || 'fill';
+    const fx = Math.max(0, Math.min(1, req.cropOffsetX ?? 0.5)).toFixed(3);
+    const fy = Math.max(0, Math.min(1, req.cropOffsetY ?? 0.5)).toFixed(3);
 
     if (req.outputFormat === 'mp3') {
+      if (speed !== 1) {
+        args.push('-af', `atempo=${speed}`);
+      }
       args.push('-vn', '-acodec', 'libmp3lame', '-b:a', `${req.audioBitrate}k`, '-ar', '44100', outName);
+    } else if (isAudioInput) {
+      if (speed !== 1) {
+        args.push('-af', `atempo=${speed}`);
+      }
+      args.push('-vn', '-c:a', req.outputFormat === 'webm' ? 'libvorbis' : 'aac', '-b:a', '128k', outName);
     } else {
       const crf = getCrf(req.compression);
       const scaleHeight =
@@ -336,12 +497,70 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
             ? req.resolution
             : null;
 
-      if (scaleHeight) {
-        args.push('-vf', `scale=-2:'min(${scaleHeight},ih)'`);
+      const vfParts: string[] = [];
+
+      if (targetRatio) {
+        const ar = targetRatio.toFixed(6);
+        if (cropMode === 'fill') {
+          const cropW = `trunc(if(gt(iw/ih\\,${ar})\\,ih*${ar}\\,iw)/2)*2`;
+          const cropH = `trunc(if(gt(iw/ih\\,${ar})\\,ih\\,iw/${ar})/2)*2`;
+          const cropX = `trunc(if(gt(iw/ih\\,${ar})\\,(iw-trunc(ih*${ar}/2)*2)*${fx}\\,0))`;
+          const cropY = `trunc(if(gt(iw/ih\\,${ar})\\,0\\,(ih-trunc(iw/${ar}/2)*2)*${fy}))`;
+          vfParts.push(`crop=${cropW}:${cropH}:${cropX}:${cropY}`);
+          if (scaleHeight) {
+            vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
+          }
+        } else {
+          // Fit / letterbox using precomputed even output dimensions to avoid giant padding frames
+          const fitGeo = computeAspectGeometry(
+            req.srcWidth || 1280,
+            req.srcHeight || 720,
+            aspectRatio,
+            'fit',
+            0.5,
+            0.5,
+            req.resolution,
+            req.compression === 'whatsapp',
+          );
+          vfParts.push(
+            `scale=${fitGeo.outW}:${fitGeo.outH}:force_original_aspect_ratio=decrease`,
+            `pad=${fitGeo.outW}:${fitGeo.outH}:(ow-iw)/2:(oh-ih)/2:black`,
+          );
+        }
+      } else if (scaleHeight) {
+        vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
+      } else if (req.outputFormat !== 'webm') {
+        // libx264 requires even width/height (e.g. odd screen-recording sizes)
+        vfParts.push("scale='trunc(iw/2)*2:trunc(ih/2)*2'");
+      }
+
+      if (speed !== 1) {
+        vfParts.push(`setpts=${(1 / speed).toFixed(4)}*PTS`);
+      }
+
+      if (vfParts.length > 0) {
+        args.push('-vf', vfParts.join(','));
+      }
+
+      if (speed !== 1 && !req.muteAudio) {
+        args.push('-af', `atempo=${speed}`);
       }
 
       if (req.outputFormat === 'webm') {
-        args.push('-c:v', 'libvpx', '-b:v', req.compression === 'high' ? '2500k' : req.compression === 'balanced' ? '1400k' : '750k', '-crf', crf, '-c:a', 'libvorbis', '-b:a', '128k', outName);
+        args.push(
+          '-c:v',
+          'libvpx',
+          '-b:v',
+          req.compression === 'high' ? '2500k' : req.compression === 'balanced' ? '1400k' : '750k',
+          '-crf',
+          crf,
+        );
+        if (req.muteAudio) {
+          args.push('-an');
+        } else {
+          args.push('-c:a', 'libvorbis', '-b:a', '128k');
+        }
+        args.push(outName);
       } else {
         args.push(
           '-c:v',
@@ -352,11 +571,12 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
           crf,
           '-pix_fmt',
           'yuv420p',
-          '-c:a',
-          'aac',
-          '-b:a',
-          req.compression === 'whatsapp' ? '96k' : '128k',
         );
+        if (req.muteAudio) {
+          args.push('-an');
+        } else {
+          args.push('-c:a', 'aac', '-b:a', req.compression === 'whatsapp' ? '96k' : '128k');
+        }
         if (req.outputFormat === 'mp4' || req.outputFormat === 'mov') {
           args.push('-movflags', '+faststart');
         }
@@ -371,6 +591,9 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
 
     const data = await ff.readFile(outName);
     const bytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+    if (bytes.byteLength === 0) {
+      throw new Error('FFmpeg produced an empty output file.');
+    }
     const bufferCopy = new Uint8Array(bytes.byteLength);
     bufferCopy.set(bytes);
 
@@ -391,19 +614,25 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
 export async function runMediaConversion(req: ConversionRequest): Promise<ConversionResult> {
   // For MP3 extraction, try local Web Audio + lamejs first for fast offline-ready extraction,
   // and fall back to FFmpeg WASM if container decoding isn't supported natively (e.g. MKV/AVI audio).
+  let result: ConversionResult;
   if (req.outputFormat === 'mp3') {
     try {
-      return await extractMp3Locally(req);
+      result = await extractMp3Locally(req);
     } catch {
-      return await convertWithFFmpeg(req);
+      result = await convertWithFFmpeg(req);
+    }
+  } else {
+    // For video formats (MP4, MKV, WebM, MOV), run FFmpeg WASM first; fallback to browser MediaRecorder if WASM CDN fails.
+    try {
+      result = await convertWithFFmpeg(req);
+    } catch (err) {
+      console.warn('FFmpeg WASM unavailable, falling back to local browser encoder:', err);
+      result = await convertVideoLocally(req);
     }
   }
 
-  // For video formats (MP4, MKV, WebM, MOV), run FFmpeg WASM first; fallback to browser MediaRecorder if WASM CDN fails.
-  try {
-    return await convertWithFFmpeg(req);
-  } catch (err) {
-    console.warn('FFmpeg WASM unavailable, falling back to local browser encoder:', err);
-    return await convertVideoLocally(req);
+  if (!result.blob || result.blob.size === 0) {
+    throw new Error('Conversion produced an empty file.');
   }
+  return result;
 }

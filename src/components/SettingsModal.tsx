@@ -131,17 +131,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className={`w-full min-h-[44px] rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
               notificationStatus === 'granted'
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60'
-                : 'bg-blue-600 hover:bg-blue-700 text-white'
+                : notificationStatus === 'denied' || notificationStatus === 'iframe_blocked'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60 hover:bg-amber-100/70 dark:hover:bg-amber-900/40'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white'
             }`}
           >
             {notificationStatus === 'granted'
               ? t.notificationsEnabled
-              : notificationStatus === 'denied'
-                ? t.notificationsDenied
-                : notificationStatus === 'unsupported'
-                  ? t.notificationsUnsupported
-                  : t.notificationsEnable}
+              : notificationStatus === 'iframe_blocked'
+                ? t.notificationsIframeBlocked
+                : notificationStatus === 'denied'
+                  ? t.notificationsDenied
+                  : notificationStatus === 'unsupported'
+                    ? t.notificationsUnsupported
+                    : t.notificationsEnable}
           </button>
+          {(notificationStatus === 'denied' || notificationStatus === 'iframe_blocked' || notificationStatus === 'unsupported') && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {t.notifInAppFallbackBadge}
+            </p>
+          )}
         </div>
 
         <button

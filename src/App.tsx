@@ -17,13 +17,17 @@ import {
 } from 'lucide-react';
 import type {
   AppTab,
+  AspectRatioOption,
   AudioBitrateOption,
   CompressionPreset,
   ConversionJob,
+  CropFitMode,
   HistoryRecord,
   LanguageCode,
   OutputFormat,
   ResolutionOption,
+  SelectedVideoItem,
+  SpeedOption,
 } from './types';
 import {translations} from './i18n';
 import {useTheme} from './hooks/useTheme';
@@ -31,6 +35,7 @@ import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
 import {runMediaConversion} from './utils/converterEngine';
 import {
   getNotificationStatus,
+  playCompletionChime,
   requestNotificationPermission,
   showCompletionNotification,
   stripExtension,
@@ -41,6 +46,8 @@ import {PhotoEditor} from './components/PhotoEditor';
 import {HistoryView} from './components/HistoryView';
 import {UpdatesHub} from './components/UpdatesHub';
 import {SettingsModal} from './components/SettingsModal';
+import {NotificationHelpModal} from './components/NotificationHelpModal';
+import {FAMILY_PHOTO_URL, FamilyPhotoModal} from './components/FamilyPhotoModal';
 
 const LANG_STORAGE_KEY = 'klipfoto_lang';
 const HISTORY_STORAGE_KEY = 'klipfoto_history';
@@ -67,8 +74,12 @@ export default function App() {
   const isOnline = useOnlineStatus();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notifHelpOpen, setNotifHelpOpen] = useState(false);
+  const [familyModalOpen, setFamilyModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const unreadDoneRef = useRef(0);
+  const baseTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'KlipFoto');
 
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus>(
     getNotificationStatus,
@@ -87,8 +98,23 @@ export default function App() {
 
   // Root-level background conversion queue (keeps running while switching tabs)
   const [jobs, setJobs] = useState<ConversionJob[]>([]);
+  const jobsRef = useRef<ConversionJob[]>(jobs);
+  useEffect(() => {
+    jobsRef.current = jobs;
+  }, [jobs]);
+  useEffect(() => {
+    return () => {
+      jobsRef.current.forEach((j) => {
+        if (j.outputUrl) URL.revokeObjectURL(j.outputUrl);
+      });
+    };
+  }, []);
   const queueFilesRef = useRef<Map<string, File>>(new Map());
   const processingRef = useRef(false);
+  const langRef = useRef<LanguageCode>(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   const t = translations[lang];
 
@@ -147,10 +173,101 @@ export default function App() {
     setHistory((prev) => [item, ...prev.slice(0, 59)]);
   }, []);
 
+  // Sync notification permission automatically when user changes browser settings or returns to tab
+  useEffect(() => {
+    const syncPermission = () => {
+      const next = getNotificationStatus();
+      setNotificationStatus((prev) => {
+        if (prev !== 'granted' && next === 'granted') {
+          setNotifHelpOpen(false);
+          showToast(translations[langRef.current].notifHelpNowActive);
+        }
+        return next;
+      });
+    };
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        unreadDoneRef.current = 0;
+        document.title = baseTitleRef.current;
+        syncPermission();
+      }
+    };
+
+    const handleFocus = () => {
+      unreadDoneRef.current = 0;
+      document.title = baseTitleRef.current;
+      syncPermission();
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let cancelled = false;
+    let permStatus: PermissionStatus | null = null;
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({name: 'notifications' as PermissionName})
+        .then((status) => {
+          if (cancelled) return;
+          permStatus = status;
+          permStatus.addEventListener('change', syncPermission);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      permStatus?.removeEventListener('change', syncPermission);
+    };
+  }, [showToast]);
+
   const handleEnableNotifications = useCallback(async () => {
+    const current = getNotificationStatus();
+    if (current === 'granted') {
+      setNotificationStatus('granted');
+      const activeT = translations[langRef.current];
+      const sent = await showCompletionNotification(activeT.notifTestTitle, activeT.notifTestBody);
+      showToast(sent ? activeT.notifEnabledToast : activeT.notifInAppFallbackBadge);
+      return;
+    }
+    if (current === 'denied' || current === 'iframe_blocked') {
+      setNotificationStatus(current);
+      setSettingsOpen(false);
+      setNotifHelpOpen(true);
+      return;
+    }
+    if (current === 'unsupported') {
+      setNotificationStatus('unsupported');
+      return;
+    }
+
     const status = await requestNotificationPermission();
     setNotificationStatus(status);
-  }, []);
+    const activeT = translations[langRef.current];
+    if (status === 'granted') {
+      showToast(activeT.notifEnabledToast);
+      await showCompletionNotification(activeT.notifTestTitle, activeT.notifTestBody);
+    } else if (status === 'denied' || status === 'iframe_blocked') {
+      setSettingsOpen(false);
+      setNotifHelpOpen(true);
+    }
+  }, [showToast]);
+
+  const handleRecheckNotifications = useCallback(() => {
+    const status = getNotificationStatus();
+    setNotificationStatus(status);
+    const activeT = translations[langRef.current];
+    if (status === 'granted') {
+      setNotifHelpOpen(false);
+      showToast(activeT.notifHelpNowActive);
+      showCompletionNotification(activeT.notifTestTitle, activeT.notifTestBody).catch(() => {});
+    } else {
+      showToast(activeT.notifHelpStillBlocked);
+    }
+  }, [showToast]);
 
   // Process queued conversions sequentially in the background with optional Wake Lock
   const processQueue = useCallback(async () => {
@@ -190,20 +307,38 @@ export default function App() {
         }
 
         try {
+          let lastPct = -1;
+          let lastUpdateTs = 0;
           const result = await runMediaConversion({
             file,
             outputFormat: nextJob.outputFormat,
             compression: nextJob.compression,
             resolution: nextJob.resolution,
             audioBitrate: nextJob.audioBitrate,
+            muteAudio: nextJob.muteAudio,
+            aspectRatio: nextJob.aspectRatio,
+            cropMode: nextJob.cropMode,
+            cropOffsetX: nextJob.cropOffsetX,
+            cropOffsetY: nextJob.cropOffsetY,
+            trimStart: nextJob.trimStart,
+            trimEnd: nextJob.trimEnd,
+            speed: nextJob.speed,
+            srcWidth: nextJob.srcWidth,
+            srcHeight: nextJob.srcHeight,
             onStatus: (status) => {
               setJobs((current) =>
                 current.map((j) => (j.id === jobId ? {...j, status} : j)),
               );
             },
             onProgress: (progress) => {
+              const now = Date.now();
+              const rounded = Math.round(progress);
+              if (rounded === lastPct) return;
+              if (rounded < 100 && now - lastUpdateTs < 120) return;
+              lastPct = rounded;
+              lastUpdateTs = now;
               setJobs((current) =>
-                current.map((j) => (j.id === jobId ? {...j, progress} : j)),
+                current.map((j) => (j.id === jobId ? {...j, progress: rounded} : j)),
               );
             },
           });
@@ -239,9 +374,17 @@ export default function App() {
             timestamp: Date.now(),
           });
 
-          // Send OS/Android notification bar alert when conversion finishes!
-          const body = translations[lang].notifDoneBody.replace('{name}', result.outputFileName);
-          await showCompletionNotification(translations[lang].notifDoneTitle, body);
+          // Send OS/Android notification bar alert when conversion finishes, with in-app/chime/title fallback
+          const activeT = translations[langRef.current];
+          const body = activeT.notifDoneBody.replace('{name}', result.outputFileName);
+          const delivered = await showCompletionNotification(activeT.notifDoneTitle, body);
+          if (!delivered) {
+            playCompletionChime();
+          }
+          if (document.hidden) {
+            unreadDoneRef.current += 1;
+            document.title = activeT.notifTitleDone.replace('{count}', String(unreadDoneRef.current));
+          }
           showToast(body);
         } catch (err) {
           setJobs((current) =>
@@ -263,31 +406,47 @@ export default function App() {
       await wakeLock?.release?.().catch(() => {});
       processingRef.current = false;
     }
-  }, [lang, recordHistory, showToast]);
+  }, [recordHistory, showToast]);
 
   const handleEnqueueFiles = useCallback(
     (
-      files: File[],
+      items: SelectedVideoItem[],
       options: {
         outputFormat: OutputFormat;
         compression: CompressionPreset;
         resolution: ResolutionOption;
         audioBitrate: AudioBitrateOption;
+        muteAudio?: boolean;
+        aspectRatio: AspectRatioOption;
+        cropMode: CropFitMode;
+        cropOffsetX: number;
+        cropOffsetY: number;
+        speed: SpeedOption;
       },
     ) => {
-      const newJobs: ConversionJob[] = files.map((file, idx) => {
+      const newJobs: ConversionJob[] = items.map((item, idx) => {
         const id = `job_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
-        queueFilesRef.current.set(id, file);
+        queueFilesRef.current.set(id, item.file);
         return {
           id,
-          fileName: file.name,
-          sourceSize: file.size,
-          sourceType: file.type,
+          fileName: item.file.name,
+          sourceSize: item.file.size,
+          sourceType: item.file.type,
           outputFormat: options.outputFormat,
-          outputFileName: `${stripExtension(file.name)}.${options.outputFormat}`,
+          outputFileName: `${stripExtension(item.file.name)}.${options.outputFormat}`,
           compression: options.compression,
           resolution: options.resolution,
           audioBitrate: options.audioBitrate,
+          muteAudio: options.muteAudio,
+          aspectRatio: options.aspectRatio,
+          cropMode: options.cropMode,
+          cropOffsetX: item.cropOffsetX ?? options.cropOffsetX,
+          cropOffsetY: item.cropOffsetY ?? options.cropOffsetY,
+          trimStart: item.trimStart,
+          trimEnd: item.trimEnd,
+          speed: options.speed,
+          srcWidth: item.width,
+          srcHeight: item.height,
           status: 'queued',
           progress: 0,
           createdAt: Date.now(),
@@ -314,6 +473,7 @@ export default function App() {
   }, []);
 
   const handleRemoveJob = useCallback((id: string) => {
+    queueFilesRef.current.delete(id);
     setJobs((prev) => {
       const found = prev.find((j) => j.id === id);
       if (found?.outputUrl) URL.revokeObjectURL(found.outputUrl);
@@ -373,8 +533,21 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Small photo icon + Settings */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFamilyModalOpen(true)}
+              aria-label={t.familyIconLabel}
+              title={t.familyIconLabel}
+              className="w-[38px] h-[38px] rounded-full overflow-hidden border-2 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 active:scale-95 transition-all shadow-sm shrink-0 cursor-pointer"
+            >
+              <img
+                src={FAMILY_PHOTO_URL}
+                alt={t.familyDefaultTitle}
+                className="w-full h-full object-cover"
+              />
+            </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -532,6 +705,22 @@ export default function App() {
         onChangeLang={setLang}
         notificationStatus={notificationStatus}
         onEnableNotifications={handleEnableNotifications}
+      />
+
+      {/* Notification Permission Recovery Modal */}
+      <NotificationHelpModal
+        open={notifHelpOpen}
+        onClose={() => setNotifHelpOpen(false)}
+        t={t}
+        status={notificationStatus}
+        onRecheck={handleRecheckNotifications}
+      />
+
+      {/* Family Photo Enlarged Modal */}
+      <FamilyPhotoModal
+        open={familyModalOpen}
+        onClose={() => setFamilyModalOpen(false)}
+        t={t}
       />
     </div>
   );

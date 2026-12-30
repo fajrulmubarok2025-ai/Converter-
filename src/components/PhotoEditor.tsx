@@ -132,22 +132,41 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     snapshotBeforeDrag: PhotoEditState;
   } | null>(null);
 
-  // Helper to commit a state change with undo history
+  const prevObjectUrlRef = useRef<string | null>(null);
+  const textEditSnapRef = useRef<PhotoEditState | null>(null);
+  const presentRef = useRef<PhotoEditState>(present);
+  useEffect(() => {
+    presentRef.current = present;
+  }, [present]);
+
+  useEffect(() => {
+    return () => {
+      if (prevObjectUrlRef.current && prevObjectUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(prevObjectUrlRef.current);
+      }
+    };
+  }, []);
+
+  // Pure undo/redo state transitions (no nested state updater side effects)
   const commitState = useCallback(
     (updater: (prev: PhotoEditState) => PhotoEditState) => {
-      setPresent((prev) => {
-        const next = updater(structuredClone(prev));
-        setPast((p) => [...p.slice(-39), structuredClone(prev)]);
-        setFuture([]);
-        return next;
-      });
+      const prev = presentRef.current;
+      const next = updater(structuredClone(prev));
+      setPast((p) => [...p.slice(-39), structuredClone(prev)]);
+      setFuture([]);
+      setPresent(next);
+      presentRef.current = next;
     },
     [],
   );
 
   // Live preview update (without spamming undo stack during continuous slider drags)
   const updateLive = useCallback((updater: (prev: PhotoEditState) => PhotoEditState) => {
-    setPresent((prev) => updater(structuredClone(prev)));
+    setPresent((prev) => {
+      const next = updater(structuredClone(prev));
+      presentRef.current = next;
+      return next;
+    });
   }, []);
 
   const pushSnapshot = useCallback((snap: PhotoEditState) => {
@@ -158,24 +177,24 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
   const sliderSnapRef = useRef<PhotoEditState | null>(null);
 
   const handleUndo = useCallback(() => {
-    setPast((p) => {
-      if (p.length === 0) return p;
-      const previous = p[p.length - 1];
-      setFuture((f) => [structuredClone(present), ...f.slice(0, 39)]);
-      setPresent(previous);
-      return p.slice(0, -1);
-    });
-  }, [present]);
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    const current = presentRef.current;
+    setPast(past.slice(0, -1));
+    setFuture((f) => [structuredClone(current), ...f.slice(0, 39)]);
+    setPresent(previous);
+    presentRef.current = previous;
+  }, [past]);
 
   const handleRedo = useCallback(() => {
-    setFuture((f) => {
-      if (f.length === 0) return f;
-      const next = f[0];
-      setPast((p) => [...p.slice(-39), structuredClone(present)]);
-      setPresent(next);
-      return f.slice(1);
-    });
-  }, [present]);
+    if (future.length === 0) return;
+    const next = future[0];
+    const current = presentRef.current;
+    setFuture(future.slice(1));
+    setPast((p) => [...p.slice(-39), structuredClone(current)]);
+    setPresent(next);
+    presentRef.current = next;
+  }, [future]);
 
   // Keyboard shortcuts for Undo / Redo
   useEffect(() => {
@@ -196,21 +215,35 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     return () => window.removeEventListener('keydown', onKey);
   }, [photoSrc, handleUndo, handleRedo]);
 
-  // Load image into HTMLImageElement
+  // Load image into HTMLImageElement and revoke previous blob URL to avoid leaks
   const loadPhotoUrl = (url: string, name: string, fileSize = 0) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (
+        prevObjectUrlRef.current &&
+        prevObjectUrlRef.current !== url &&
+        prevObjectUrlRef.current.startsWith('blob:')
+      ) {
+        URL.revokeObjectURL(prevObjectUrlRef.current);
+      }
+      prevObjectUrlRef.current = url;
       imageRef.current = img;
       setPhotoNaturalSize({w: img.naturalWidth, h: img.naturalHeight});
       setPhotoSrc(url);
       setPhotoName(name);
       setOriginalFileSize(fileSize);
-      setPresent(structuredClone(DEFAULT_EDIT_STATE));
+      const resetState = structuredClone(DEFAULT_EDIT_STATE);
+      setPresent(resetState);
+      presentRef.current = resetState;
       setPast([]);
       setFuture([]);
       setSelectedLayerId(null);
       setActiveTool('filter');
+    };
+    img.onerror = () => {
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      onToast(t.photoLoadError);
     };
     img.src = url;
   };
@@ -233,19 +266,22 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     }
   };
 
-  // Re-render canvas whenever state/tool changes
+  // Re-render canvas on next animation frame whenever state/tool changes for smooth 60fps slider drags
   useEffect(() => {
     const canvas = canvasRef.current;
     const img = imageRef.current;
     if (!canvas || !img || !photoSrc) return;
 
-    renderPhotoToCanvas(img, present, canvas, {
-      maxEdge: 1400,
-      skipCrop: activeTool === 'crop',
-      skipLayers: activeTool === 'crop',
-      selectedLayerId: activeTool === 'text' || activeTool === 'sticker' ? selectedLayerId : null,
-      compareOriginal,
+    const rafId = requestAnimationFrame(() => {
+      renderPhotoToCanvas(img, present, canvas, {
+        maxEdge: 1400,
+        skipCrop: activeTool === 'crop',
+        skipLayers: activeTool === 'crop',
+        selectedLayerId: activeTool === 'text' || activeTool === 'sticker' ? selectedLayerId : null,
+        compareOriginal,
+      });
     });
+    return () => cancelAnimationFrame(rafId);
   }, [photoSrc, present, activeTool, selectedLayerId, compareOriginal]);
 
   // Apply crop aspect preset
@@ -468,22 +504,32 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
     const maxEdge = getMaxEdge(exportRes);
     renderPhotoToCanvas(img, present, offscreen, {maxEdge});
 
-    const ext = exportFormat === 'image/png' ? 'png' : exportFormat === 'image/webp' ? 'webp' : 'jpg';
-    const fileName = `${stripExtension(photoName)}-edited.${ext}`;
+    const outDims = `${offscreen.width} × ${offscreen.height}`;
     const q = exportFormat === 'image/png' ? undefined : exportQuality / 100;
 
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      offscreen.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('Failed to export image'))),
-        exportFormat,
-        q,
-      );
-    });
+    let blob: Blob;
+    try {
+      blob = await new Promise<Blob>((resolve, reject) => {
+        offscreen.toBlob(
+          (b) => (b && b.size > 0 ? resolve(b) : reject(new Error('Failed to export image'))),
+          exportFormat,
+          q,
+        );
+      });
+    } finally {
+      // Immediately release backing bitmap memory on mobile
+      offscreen.width = 0;
+      offscreen.height = 0;
+    }
+
+    const actualExt =
+      blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+    const fileName = `${stripExtension(photoName)}-edited.${actualExt}`;
 
     return {
       blob,
       fileName,
-      dims: `${offscreen.width} × ${offscreen.height}`,
+      dims: outDims,
     };
   };
 
@@ -506,6 +552,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       if (result === 'downloaded') {
         onToast(t.gallerySavedToast);
       }
+    } catch {
+      onToast(t.photoExportError);
     } finally {
       setIsExporting(false);
     }
@@ -531,6 +579,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
       if (mode === 'link') {
         onToast(t.waShareNote);
       }
+    } catch {
+      onToast(t.photoExportError);
     } finally {
       setIsExporting(false);
     }
@@ -722,6 +772,19 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
             <Eye className="w-4 h-4" />
             <span className="hidden sm:inline">{t.compareHold}</span>
           </button>
+
+          {past.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                commitState(() => structuredClone(DEFAULT_EDIT_STATE));
+                setSelectedLayerId(null);
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
+            >
+              <span>{t.resetAllEdits}</span>
+            </button>
+          )}
         </div>
 
         {/* Quick Export & WhatsApp actions */}
@@ -996,6 +1059,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                           <img
                             src={photoSrc}
                             alt={filterLabel(preset.id)}
+                            decoding="async"
                             className="w-full h-full object-cover"
                             style={{filter: buildPreviewFilterOnly(preset.id)}}
                           />
@@ -1150,6 +1214,9 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                     <input
                       type="text"
                       value={selectedLayer.text}
+                      onFocus={() => {
+                        textEditSnapRef.current = structuredClone(presentRef.current);
+                      }}
                       onChange={(e) => {
                         const val = e.target.value;
                         updateLive((prev) => ({
@@ -1158,6 +1225,16 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                             l.id === selectedLayer.id && l.type === 'text' ? {...l, text: val} : l,
                           ),
                         }));
+                      }}
+                      onBlur={() => {
+                        if (textEditSnapRef.current) {
+                          const snap = textEditSnapRef.current;
+                          const curr = presentRef.current;
+                          if (JSON.stringify(snap.layers) !== JSON.stringify(curr.layers)) {
+                            pushSnapshot(snap);
+                          }
+                          textEditSnapRef.current = null;
+                        }
                       }}
                       className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm"
                     />
@@ -1213,6 +1290,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                           }));
                         }}
                         onPointerUp={() => {
+                          if (sliderSnapRef.current) {
+                            pushSnapshot(sliderSnapRef.current);
+                            sliderSnapRef.current = null;
+                          }
+                        }}
+                        onPointerCancel={() => {
                           if (sliderSnapRef.current) {
                             pushSnapshot(sliderSnapRef.current);
                             sliderSnapRef.current = null;
@@ -1402,6 +1485,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                             sliderSnapRef.current = null;
                           }
                         }}
+                        onPointerCancel={() => {
+                          if (sliderSnapRef.current) {
+                            pushSnapshot(sliderSnapRef.current);
+                            sliderSnapRef.current = null;
+                          }
+                        }}
                         className="studio-slider"
                       />
                     </div>
@@ -1431,6 +1520,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({t, onRecordHistory, onT
                           }));
                         }}
                         onPointerUp={() => {
+                          if (sliderSnapRef.current) {
+                            pushSnapshot(sliderSnapRef.current);
+                            sliderSnapRef.current = null;
+                          }
+                        }}
+                        onPointerCancel={() => {
                           if (sliderSnapRef.current) {
                             pushSnapshot(sliderSnapRef.current);
                             sliderSnapRef.current = null;

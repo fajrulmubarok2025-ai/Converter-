@@ -1,9 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#1344BB" />
-  <circle cx="64" cy="64" r="39" stroke="#FFFFFF" stroke-width="5" />
-  <path d="M56 46L84 64L56 82V46Z" fill="#FFFFFF" />
-  <path d="M40 33L64 44" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.85" />
-  <path d="M88 33L74 52" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.85" />
-  <path d="M40 95L54 76" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.85" />
-  <path d="M88 95L64 84" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.85" />
+  <defs>
+    <linearGradient id="kf-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E4FD6" />
+      <stop offset="100%" stop-color="#0A125B" />
+    </linearGradient>
+    <radialGradient id="kf-glow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#1E4FD6" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="kf-ring" x1="24" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#FDE68A" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#kf-bg)" />
+  <circle cx="64" cy="64" r="52" fill="url(#kf-glow)" />
+  <rect x="22" y="22" width="84" height="84" rx="22" fill="#FFFFFF" fill-opacity="0.14" stroke="url(#kf-ring)" stroke-width="3" />
+  <circle cx="64" cy="64" r="29" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="5.5" />
+  <path d="M56 49L82 64L56 79V49Z" fill="#FFFFFF" />
 </svg>

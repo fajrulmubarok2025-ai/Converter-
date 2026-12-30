@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {
   Check,
   CheckCircle2,
@@ -20,9 +20,30 @@ import {
   GITHUB_ACTIONS_APK_YAML,
 } from '../utils/githubTemplates';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.3';
 const REPO_STORAGE_KEY = 'klipfoto_github_repo';
 const DEFAULT_REPO = 'fajrulmubarok2025-ai/Converter-';
+
+/**
+ * Compares two semver-like tags (e.g. "v1.0.4" vs "1.0.3").
+ * Returns >0 if remote > current, 0 if equal, <0 if remote < current.
+ */
+function compareVersions(remoteTag: string, currentVer: string): number {
+  const parse = (v: string) =>
+    v
+      .replace(/^v/i, '')
+      .split(/[^0-9]+/)
+      .filter(Boolean)
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(remoteTag);
+  const b = parse(currentVer);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
 
 interface UpdatesHubProps {
   t: TranslationKeys;
@@ -60,55 +81,80 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
   const [release, setRelease] = useState<GitHubReleaseInfo | null>(null);
   const [copiedKey, setCopiedKey] = useState<'yaml' | 'cap' | null>(null);
 
+  const fetchLatestRelease = useCallback(
+    async (rawRepo: string, persist = true) => {
+      const cleaned = rawRepo
+        .trim()
+        .replace(/^https?:\/\/github\.com\//i, '')
+        .replace(/\/+$/, '');
+
+      if (!cleaned || !cleaned.includes('/')) {
+        setRepoError(t.githubNoRepo);
+        setRelease(null);
+        return;
+      }
+
+      if (persist) {
+        try {
+          localStorage.setItem(REPO_STORAGE_KEY, cleaned);
+        } catch {
+          // ignore
+        }
+      }
+
+      setLoadingRepo(true);
+      setRepoError(null);
+
+      try {
+        const res = await fetch(`https://api.github.com/repos/${cleaned}/releases/latest`, {
+          headers: {Accept: 'application/vnd.github+json'},
+        });
+        if (res.status === 403 || res.status === 429) {
+          setRepoError(t.githubRateLimit);
+          setRelease(null);
+          return;
+        }
+        if (res.status === 404) {
+          setRepoError(t.githubNotFound);
+          setRelease(null);
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as GitHubReleaseInfo;
+        setRelease(data);
+      } catch {
+        setRepoError(t.githubError);
+      } finally {
+        setLoadingRepo(false);
+      }
+    },
+    [t.githubError, t.githubNoRepo, t.githubNotFound, t.githubRateLimit],
+  );
+
+  // Automatically check latest APK release when opening the Updates tab
+  useEffect(() => {
+    fetchLatestRelease(repoInput, false).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleCheckSw = async () => {
     setCheckingSw(true);
     try {
       await onCheckUpdate();
+      await fetchLatestRelease(repoInput, false);
       if (!needRefresh) {
         onToast(t.updateStatusUpToDate);
       }
     } finally {
-      setTimeout(() => setCheckingSw(false), 500);
+      setTimeout(() => setCheckingSw(false), 400);
     }
   };
 
   const handleCheckGitHub = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = repoInput
-      .trim()
-      .replace(/^https?:\/\/github\.com\//i, '')
-      .replace(/\/+$/, '');
-
-    if (!cleaned || !cleaned.includes('/')) {
-      setRepoError(t.githubNoRepo);
-      setRelease(null);
-      return;
-    }
-
-    try {
-      localStorage.setItem(REPO_STORAGE_KEY, cleaned);
-    } catch {
-      // ignore
-    }
-
-    setLoadingRepo(true);
-    setRepoError(null);
-    setRelease(null);
-
-    try {
-      const res = await fetch(`https://api.github.com/repos/${cleaned}/releases/latest`, {
-        headers: {Accept: 'application/vnd.github+json'},
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as GitHubReleaseInfo;
-      setRelease(data);
-    } catch {
-      setRepoError(t.githubError);
-    } finally {
-      setLoadingRepo(false);
-    }
+    await fetchLatestRelease(repoInput, true);
   };
 
   const handleCopy = async (content: string, key: 'yaml' | 'cap') => {
@@ -125,6 +171,8 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
   const apkAssets = (release?.assets || []).filter((a) =>
     a.name.toLowerCase().endsWith('.apk'),
   );
+  const versionDiff = release ? compareVersions(release.tag_name, APP_VERSION) : 0;
+  const hasNewApk = versionDiff > 0 && apkAssets.length > 0;
 
   return (
     <div className="space-y-8">
@@ -155,12 +203,12 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
 
           <div
             className={`rounded-xl p-4 flex items-start gap-3 border ${
-              needRefresh
+              needRefresh || hasNewApk
                 ? 'border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200'
                 : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
             }`}
           >
-            {needRefresh ? (
+            {needRefresh || hasNewApk ? (
               <RefreshCw className="w-5 h-5 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
             ) : (
               <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
@@ -170,7 +218,9 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
                 ? t.updateStatusChecking
                 : needRefresh
                   ? t.updateStatusAvailable
-                  : t.updateStatusUpToDate}
+                  : hasNewApk && release
+                    ? `${t.apkUpdateAvailable}: v${APP_VERSION} → ${release.tag_name}`
+                    : t.updateStatusUpToDate}
             </div>
           </div>
 
@@ -196,11 +246,21 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
               </button>
             )}
 
+            {hasNewApk && apkAssets[0] && (
+              <a
+                href={apkAssets[0].browser_download_url}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
+              >
+                <Download className="w-4 h-4" />
+                <span>{t.githubDownloadApk}</span>
+              </a>
+            )}
+
             {isInstallable && !isInstalled && (
               <button
                 type="button"
                 onClick={onInstallApp}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border border-blue-600 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-sm font-semibold cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>{t.installApp}</span>
@@ -274,7 +334,16 @@ export const UpdatesHub: React.FC<UpdatesHubProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    {t.githubLatestTag} · {new Date(release.published_at).toLocaleDateString()}
+                    {t.githubLatestTag} · {new Date(release.published_at).toLocaleDateString()} ·{' '}
+                    <span
+                      className={
+                        versionDiff > 0
+                          ? 'text-blue-600 dark:text-blue-400 font-medium'
+                          : 'text-emerald-600 dark:text-emerald-400 font-medium'
+                      }
+                    >
+                      {versionDiff > 0 ? t.apkUpdateAvailable : t.apkUpToDate}
+                    </span>
                   </div>
                   <div className="text-base font-bold text-slate-900 dark:text-slate-100 font-mono-num">
                     {release.tag_name}

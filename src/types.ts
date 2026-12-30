@@ -12,6 +12,27 @@ export type ResolutionOption = 'original' | '1080' | '720' | '480';
 
 export type AudioBitrateOption = '128' | '192' | '256' | '320';
 
+export type AspectRatioOption = 'original' | '16:9' | '9:16' | '1:1' | '4:5';
+
+export type CropFitMode = 'fill' | 'fit';
+
+export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
+
+export interface SelectedVideoItem {
+  id: string;
+  file: File;
+  width?: number;
+  height?: number;
+  duration?: number;
+  thumbUrl?: string;
+  /** Optional per-file crop anchor override (0..1). Undefined uses batch default (0.5). */
+  cropOffsetX?: number;
+  cropOffsetY?: number;
+  /** Optional trim start/end in seconds */
+  trimStart?: number;
+  trimEnd?: number;
+}
+
 export interface ConversionJob {
   id: string;
   fileName: string;
@@ -22,6 +43,16 @@ export interface ConversionJob {
   compression: CompressionPreset;
   resolution: ResolutionOption;
   audioBitrate: AudioBitrateOption;
+  muteAudio?: boolean;
+  aspectRatio?: AspectRatioOption;
+  cropMode?: CropFitMode;
+  cropOffsetX?: number;
+  cropOffsetY?: number;
+  trimStart?: number;
+  trimEnd?: number;
+  speed?: SpeedOption;
+  srcWidth?: number;
+  srcHeight?: number;
   status: 'queued' | 'loading_engine' | 'converting' | 'completed' | 'error';
   engineUsed?: 'ffmpeg' | 'lamejs' | 'browser';
   progress: number; // 0..100
