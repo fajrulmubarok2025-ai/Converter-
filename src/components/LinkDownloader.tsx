@@ -12,6 +12,7 @@ import {
   FileAudio,
   FileVideo,
   Film,
+  Lightbulb,
   Link2,
   ListChecks,
   Loader2,
@@ -34,16 +35,18 @@ import type {
 } from '../types';
 import type {TranslationKeys} from '../i18n';
 import {
-  downloadBlob,
   formatBytes,
   isNativeCapacitor,
   playCompletionChime,
   sanitizeFilename,
+  saveFileToDevice,
   shareFileNative,
   shareToWhatsApp,
   showCompletionNotification,
+  triggerDirectUrlDownload,
 } from '../utils/mediaUtils';
 import {captureVideoFrameAsFile} from '../utils/videoMeta';
+import {analyzeLinkRecommendation} from '../utils/smartRecommend';
 
 interface LinkDownloaderProps {
   t: TranslationKeys;
@@ -520,7 +523,7 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
         engine,
       });
 
-      downloadBlob(blob, fileName, objectUrl);
+      const saveRes = await saveFileToDevice(blob, fileName, objectUrl);
 
       onRecordHistory(
         {
@@ -536,7 +539,13 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
         blob,
       );
 
-      onToast(t.dlSuccessToast.replace('{name}', fileName));
+      if (saveRes.method === 'filesystem' && saveRes.location) {
+        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
+      } else if (saveRes.method === 'failed') {
+        onToast(t.saveFailedToast);
+      } else {
+        onToast(t.dlSuccessToast.replace('{name}', fileName));
+      }
 
       const notifBody = t.dlNotifDoneBody.replace('{name}', fileName);
       const delivered = await showCompletionNotification(t.dlNotifDoneTitle, notifBody);
@@ -549,6 +558,49 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
     } finally {
       abortRef.current = null;
       setDownloading(false);
+    }
+  };
+
+  const handleDirectBrowserDownload = async () => {
+    if (!info || downloading) return;
+    const chosenFormat: 'mp4' | 'webm' | 'mp3' =
+      mode === 'audio' ? 'mp3' : videoFormat;
+    const chosenQuality = mode === 'audio' ? audioBitrate : videoQuality;
+    setDownloadError(null);
+    try {
+      const res = await fetch(endpoint('/api/downloader/ticket'), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          url: info.url,
+          format: chosenFormat,
+          quality: chosenQuality,
+          title: info.title,
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as
+        | {path?: string; error?: string}
+        | null;
+      if (!res.ok || !payload?.path) {
+        throw new Error(payload?.error || t.dlErrorNetwork);
+      }
+      const streamUrl = endpoint(payload.path);
+      const safeName = sanitizeFilename(`${info.title || 'klipfoto-media'}.${chosenFormat}`);
+      triggerDirectUrlDownload(streamUrl, safeName);
+      onToast(t.dlDirectSaveStartedToast);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : t.dlErrorNetwork);
+    }
+  };
+
+  const handleSaveBlobToPhone = async (blob: Blob, fileName: string, existingUrl?: string) => {
+    const res = await saveFileToDevice(blob, fileName, existingUrl);
+    if (res.method === 'filesystem' && res.location) {
+      onToast(t.savedToFolderToast.replace('{path}', res.location));
+    } else if (res.method === 'downloaded') {
+      onToast(t.downloadStartedToast.replace('{name}', sanitizeFilename(fileName)));
+    } else if (res.method === 'failed') {
+      onToast(t.saveFailedToast);
     }
   };
 
@@ -634,7 +686,7 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
           },
         );
 
-        downloadBlob(blob, fileName);
+        await saveFileToDevice(blob, fileName);
         saveRecentLink(item.url);
         onRecordHistory(
           {
@@ -1042,6 +1094,22 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {item.status === 'completed' && item.blob && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveBlobToPhone(
+                        item.blob!,
+                        item.fileName || `media.${item.format}`,
+                      ).catch(() => {});
+                    }}
+                    title={t.dlSaveToPhoneBtn}
+                    className="btn-cinema min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.download}</span>
+                  </button>
+                )}
                 {item.status === 'completed' && item.blob && onSendToConverter && (
                   <button
                     type="button"
@@ -1146,6 +1214,46 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
                   {info.title}
                 </h2>
               </div>
+
+              {(() => {
+                const linkRec = analyzeLinkRecommendation(
+                  info,
+                  isNative,
+                  t.dlDownloadBtn.toLowerCase().includes('unduh'),
+                );
+                if (!linkRec) return null;
+                return (
+                  <div className="rounded-xl border border-[#C99646]/28 dark:border-[#DFB365]/22 bg-[#FBF4E6]/85 dark:bg-[#141B2D]/90 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Lightbulb className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] truncate">
+                          {linkRec.title}
+                        </div>
+                        <div className="text-[11px] text-[#685847] dark:text-[#A89F8F] leading-snug">
+                          {linkRec.reason}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (linkRec.preferDirectBrowser) {
+                          handleDirectBrowserDownload().catch(() => {});
+                          return;
+                        }
+                        setMode(linkRec.mode);
+                        if (linkRec.audioBitrate) setAudioBitrate(linkRec.audioBitrate);
+                        if (linkRec.videoQuality) setVideoQuality(linkRec.videoQuality);
+                        onToast(t.smartRecAppliedToast);
+                      }}
+                      className="min-h-[30px] px-3 rounded-lg border border-[#8A6028]/25 dark:border-[#DFB365]/25 bg-[#FFFDF9] dark:bg-[#0D1320] text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {linkRec.actionLabel}
+                    </button>
+                  </div>
+                );
+              })()}
 
               {!info.downloadReady && info.warning && (
                 <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-3">
@@ -1331,6 +1439,19 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
                     </button>
                   )}
 
+                  {!downloading && !isNative && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleDirectBrowserDownload().catch(() => {});
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-4 rounded-2xl border border-[#8A6028]/25 dark:border-[#DFB365]/25 bg-[#FFFDF9] dark:bg-[#101522] text-xs sm:text-sm font-semibold text-[#5C3D14] dark:text-[#E8C580] hover:bg-[#EFE8DB]/60 dark:hover:bg-[#192133] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>{t.dlDirectSaveBtn}</span>
+                    </button>
+                  )}
+
                   {!downloading && safeOriginalUrl && (
                     <a
                       href={safeOriginalUrl}
@@ -1375,95 +1496,107 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
 
           {/* Completed Download Result Bar */}
           {completed && (
-            <div className="border-t border-[#8A6028]/15 dark:border-[#DFB365]/15 bg-[#F6F0E4]/65 dark:bg-[#141B2B]/80 p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
-                      {completed.fileName}
-                    </div>
-                    <div className="text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num">
-                      {completed.format.toUpperCase()} · {formatBytes(completed.size)}
-                    </div>
+            <div className="border-t border-[#8A6028]/15 dark:border-[#DFB365]/15 bg-[#F6F0E4]/65 dark:bg-[#141B2B]/80 p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-[#1E1610] dark:text-[#F6F0E4] truncate">
+                    {completed.fileName}
+                  </div>
+                  <div className="text-xs text-[#685847] dark:text-[#A89F8F] font-mono-num">
+                    {completed.format.toUpperCase()} · {formatBytes(completed.size)}
                   </div>
                 </div>
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {onSendToConverter && (
-                    <button
-                      type="button"
-                      onClick={handleSendToConverter}
-                      className="btn-cinema inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
-                    >
-                      <Film className="w-3.5 h-3.5" />
-                      <span>{t.dlSendToConverter}</span>
-                    </button>
-                  )}
+              <p className="text-xs text-[#685847] dark:text-[#A89F8F] sm:hidden">
+                {t.dlSaveTapHint}
+              </p>
 
-                  {completed.format !== 'mp3' && onSendFrameToPhoto && (
-                    <button
-                      type="button"
-                      disabled={grabbingFrame}
-                      onClick={() => {
-                        handleGrabFrameFromCompleted().catch(() => {});
-                      }}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer disabled:opacity-50"
-                    >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>{t.dlGrabFrame}</span>
-                    </button>
-                  )}
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSaveBlobToPhone(
+                      completed.blob,
+                      completed.fileName,
+                      completed.url,
+                    ).catch(() => {});
+                  }}
+                  className="btn-cinema col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{t.dlSaveToPhoneBtn}</span>
+                </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    shareFileNative(completed.blob, completed.fileName, completed.title).then(
+                      (res) => {
+                        if (res === 'unsupported') {
+                          handleSaveBlobToPhone(
+                            completed.blob,
+                            completed.fileName,
+                            completed.url,
+                          ).catch(() => {});
+                        }
+                      },
+                    );
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{t.saveShareBtn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const caption = t.waTextTemplate
+                      .replace('{name}', completed.fileName)
+                      .replace('{size}', formatBytes(completed.size));
+                    shareToWhatsApp(completed.blob, completed.fileName, caption).catch(() => {});
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{t.sendWhatsApp}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((p) => !p)}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer"
+                >
+                  {showPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showPreview ? t.dlHidePreview : t.dlPreviewBtn}</span>
+                </button>
+
+                {onSendToConverter && (
                   <button
                     type="button"
-                    onClick={() => setShowPreview((p) => !p)}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer"
+                    onClick={handleSendToConverter}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer"
                   >
-                    {showPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    <span>{showPreview ? t.dlHidePreview : t.dlPreviewBtn}</span>
+                    <Film className="w-3.5 h-3.5" />
+                    <span>{t.dlSendToConverter}</span>
                   </button>
+                )}
 
+                {completed.format !== 'mp3' && onSendFrameToPhoto && (
                   <button
                     type="button"
-                    onClick={() => downloadBlob(completed.blob, completed.fileName, completed.url)}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{t.dlDownloadAgain}</span>
-                  </button>
-
-                  <button
-                    type="button"
+                    disabled={grabbingFrame}
                     onClick={() => {
-                      shareFileNative(completed.blob, completed.fileName, completed.title).then(
-                        (res) => {
-                          if (res === 'unsupported') {
-                            downloadBlob(completed.blob, completed.fileName, completed.url);
-                          }
-                        },
-                      );
+                      handleGrabFrameFromCompleted().catch(() => {});
                     }}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-xs font-semibold text-[#4A3825] dark:text-[#EAE2D3] cursor-pointer disabled:opacity-50"
                   >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>{t.saveShareBtn}</span>
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{t.dlGrabFrame}</span>
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const caption = t.waTextTemplate
-                        .replace('{name}', completed.fileName)
-                        .replace('{size}', formatBytes(completed.size));
-                      shareToWhatsApp(completed.blob, completed.fileName, caption).catch(() => {});
-                    }}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{t.sendWhatsApp}</span>
-                  </button>
-                </div>
+                )}
               </div>
 
               {showPreview && (

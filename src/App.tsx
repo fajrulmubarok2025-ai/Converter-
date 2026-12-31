@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import React, {Component, lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import {useRegisterSW} from 'virtual:pwa-register/react';
 import {
   Clock,
@@ -41,23 +41,79 @@ import {useTheme} from './hooks/useTheme';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
 import {mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
 import {
-  downloadBlob,
   getNotificationStatus,
   getNotificationStatusAsync,
   playCompletionChime,
   requestNotificationPermission,
+  saveFileToDevice,
   showCompletionNotification,
   stripExtension,
   type NotificationStatus,
 } from './utils/mediaUtils';
 import {VideoConverter} from './components/VideoConverter';
-import {LinkDownloader} from './components/LinkDownloader';
-import {PhotoEditor} from './components/PhotoEditor';
-import {HistoryView} from './components/HistoryView';
-import {UpdatesHub} from './components/UpdatesHub';
 import {SettingsModal} from './components/SettingsModal';
 import {NotificationHelpModal} from './components/NotificationHelpModal';
 import {FAMILY_PHOTO_URL, FamilyPhotoModal} from './components/FamilyPhotoModal';
+
+const LinkDownloader = lazy(() =>
+  import('./components/LinkDownloader').then((m) => ({default: m.LinkDownloader})),
+);
+const PhotoEditor = lazy(() =>
+  import('./components/PhotoEditor').then((m) => ({default: m.PhotoEditor})),
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({default: m.HistoryView})),
+);
+const UpdatesHub = lazy(() =>
+  import('./components/UpdatesHub').then((m) => ({default: m.UpdatesHub})),
+);
+
+interface TabErrorBoundaryState {
+  hasError: boolean;
+}
+
+class TabErrorBoundary extends Component<
+  {children: React.ReactNode; resetKey: string; fallbackLabel: string},
+  TabErrorBoundaryState
+> {
+  state: TabErrorBoundaryState = {hasError: false};
+
+  static getDerivedStateFromError(): TabErrorBoundaryState {
+    return {hasError: true};
+  }
+
+  componentDidUpdate(prevProps: {resetKey: string}) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({hasError: false});
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="cinema-card rounded-3xl p-8 text-center space-y-3">
+          <p className="text-sm text-[#5A4733] dark:text-[#DDD4C4]">{this.props.fallbackLabel}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({hasError: false})}
+            className="btn-cinema min-h-[40px] px-5 rounded-xl text-sm font-semibold cursor-pointer"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function TabLoadingFallback() {
+  return (
+    <div className="cinema-card rounded-3xl p-12 flex items-center justify-center">
+      <Loader2 className="w-6 h-6 animate-spin text-[#8E5F1E] dark:text-[#DFB365]" />
+    </div>
+  );
+}
 
 const LANG_STORAGE_KEY = 'klipfoto_lang';
 const HISTORY_STORAGE_KEY = 'klipfoto_history';
@@ -712,8 +768,20 @@ export default function App() {
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
     const dateTag = new Date().toISOString().slice(0, 10);
-    downloadBlob(blob, `klipfoto-backup-${dateTag}.json`);
-    showToast(translations[langRef.current].backupExportedToast);
+    const activeT = translations[langRef.current];
+    saveFileToDevice(blob, `klipfoto-backup-${dateTag}.json`)
+      .then((res) => {
+        if (res.method === 'filesystem' && res.location) {
+          showToast(activeT.savedToFolderToast.replace('{path}', res.location));
+        } else if (res.method === 'failed') {
+          showToast(activeT.saveFailedToast);
+        } else {
+          showToast(activeT.backupExportedToast);
+        }
+      })
+      .catch(() => {
+        showToast(activeT.saveFailedToast);
+      });
   }, [history, lang, themePref, showToast]);
 
   const handleImportBackup = useCallback(
@@ -947,79 +1015,83 @@ export default function App() {
         key={activeTab}
         className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 md:py-9 animate-page-enter"
       >
-        {activeTab === 'converter' && (
-          <VideoConverter
-            t={t}
-            jobs={jobs}
-            notificationStatus={notificationStatus}
-            incomingFile={incomingConverterFile}
-            onConsumeIncomingFile={() => setIncomingConverterFile(null)}
-            onSendFrameToPhoto={handleSendFrameToPhoto}
-            onGetSourceFile={handleGetSourceFile}
-            onQuickNavigate={handleQuickNavigate}
-            onEnableNotifications={handleEnableNotifications}
-            onEnqueueFiles={handleEnqueueFiles}
-            onMergeVideos={handleMergeVideos}
-            onClearCompleted={handleClearCompleted}
-            onRemoveJob={handleRemoveJob}
-            onToast={showToast}
-          />
-        )}
+        <TabErrorBoundary resetKey={activeTab} fallbackLabel={t.dlErrorNetwork}>
+          <Suspense fallback={<TabLoadingFallback />}>
+            {activeTab === 'converter' && (
+              <VideoConverter
+                t={t}
+                jobs={jobs}
+                notificationStatus={notificationStatus}
+                incomingFile={incomingConverterFile}
+                onConsumeIncomingFile={() => setIncomingConverterFile(null)}
+                onSendFrameToPhoto={handleSendFrameToPhoto}
+                onGetSourceFile={handleGetSourceFile}
+                onQuickNavigate={handleQuickNavigate}
+                onEnableNotifications={handleEnableNotifications}
+                onEnqueueFiles={handleEnqueueFiles}
+                onMergeVideos={handleMergeVideos}
+                onClearCompleted={handleClearCompleted}
+                onRemoveJob={handleRemoveJob}
+                onToast={showToast}
+              />
+            )}
 
-        {activeTab === 'downloader' && (
-          <LinkDownloader
-            t={t}
-            lang={lang}
-            initialUrl={sharedUrl}
-            onConsumeInitialUrl={() => setSharedUrl(null)}
-            onRecordHistory={recordHistory}
-            onSendToConverter={handleSendToConverter}
-            onSendFrameToPhoto={handleSendFrameToPhoto}
-            onToast={showToast}
-          />
-        )}
+            {activeTab === 'downloader' && (
+              <LinkDownloader
+                t={t}
+                lang={lang}
+                initialUrl={sharedUrl}
+                onConsumeInitialUrl={() => setSharedUrl(null)}
+                onRecordHistory={recordHistory}
+                onSendToConverter={handleSendToConverter}
+                onSendFrameToPhoto={handleSendFrameToPhoto}
+                onToast={showToast}
+              />
+            )}
 
-        {activeTab === 'photo' && (
-          <PhotoEditor
-            t={t}
-            incomingFile={incomingPhotoFile}
-            onConsumeIncomingFile={() => setIncomingPhotoFile(null)}
-            openBatchToken={openBatchPhotoToken}
-            onConsumeOpenBatch={() => setOpenBatchPhotoToken(null)}
-            openCollageToken={openCollagePhotoToken}
-            onConsumeOpenCollage={() => setOpenCollagePhotoToken(null)}
-            onRecordHistory={recordHistory}
-            onToast={showToast}
-          />
-        )}
+            {activeTab === 'photo' && (
+              <PhotoEditor
+                t={t}
+                incomingFile={incomingPhotoFile}
+                onConsumeIncomingFile={() => setIncomingPhotoFile(null)}
+                openBatchToken={openBatchPhotoToken}
+                onConsumeOpenBatch={() => setOpenBatchPhotoToken(null)}
+                openCollageToken={openCollagePhotoToken}
+                onConsumeOpenCollage={() => setOpenCollagePhotoToken(null)}
+                onRecordHistory={recordHistory}
+                onToast={showToast}
+              />
+            )}
 
-        {activeTab === 'history' && (
-          <HistoryView
-            t={t}
-            lang={lang}
-            records={history}
-            focusAudioToken={focusAudioToken}
-            onConsumeFocusAudio={() => setFocusAudioToken(null)}
-            onClearAll={() => setHistory([])}
-            onRemoveItem={(id) => setHistory((prev) => prev.filter((item) => item.id !== id))}
-            onNavigate={setActiveTab}
-            onToast={showToast}
-          />
-        )}
+            {activeTab === 'history' && (
+              <HistoryView
+                t={t}
+                lang={lang}
+                records={history}
+                focusAudioToken={focusAudioToken}
+                onConsumeFocusAudio={() => setFocusAudioToken(null)}
+                onClearAll={() => setHistory([])}
+                onRemoveItem={(id) => setHistory((prev) => prev.filter((item) => item.id !== id))}
+                onNavigate={setActiveTab}
+                onToast={showToast}
+              />
+            )}
 
-        {activeTab === 'updates' && (
-          <UpdatesHub
-            t={t}
-            isInstallable={isInstallable}
-            isInstalled={isInstalled}
-            isIOS={isIOS}
-            onInstallApp={install}
-            needRefresh={needRefresh}
-            onApplyUpdate={() => updateServiceWorker(true)}
-            onCheckUpdate={handleCheckUpdate}
-            onToast={showToast}
-          />
-        )}
+            {activeTab === 'updates' && (
+              <UpdatesHub
+                t={t}
+                isInstallable={isInstallable}
+                isInstalled={isInstalled}
+                isIOS={isIOS}
+                onInstallApp={install}
+                needRefresh={needRefresh}
+                onApplyUpdate={() => updateServiceWorker(true)}
+                onCheckUpdate={handleCheckUpdate}
+                onToast={showToast}
+              />
+            )}
+          </Suspense>
+        </TabErrorBoundary>
       </main>
 
       {/* Mobile Fixed Bottom Tab Bar (Thumb-zone glass navigation) */}

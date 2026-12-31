@@ -546,6 +546,18 @@ const id = {
   backupExportedToast: 'File cadangan berhasil diunduh.',
   backupImportedToast: 'Pengaturan & riwayat berhasil dipulihkan.',
   backupInvalidToast: 'File cadangan tidak valid atau rusak.',
+  savedToFolderToast: 'Tersimpan di HP: {path}',
+  saveFailedToast: 'Gagal menyimpan file. Coba tombol Bagikan.',
+  dlSaveToPhoneBtn: 'Simpan ke HP',
+  dlDirectSaveBtn: 'Unduh via Browser',
+  dlDirectSaveStartedToast: 'Unduhan dimulai di browser — cek folder Unduhan HP.',
+  dlSaveTapHint: 'Di HP, ketuk Simpan ke HP jika file belum muncul di folder Unduhan.',
+  smartRecTitle: 'Saran Otomatis',
+  smartRecApplyBest: 'Terapkan Terbaik',
+  smartRecAppliedToast: 'Saran diterapkan — siap diproses.',
+  smartPhotoAppliedToast: 'Peningkatan otomatis diterapkan (bisa di-Undo).',
+  smartPhotoExportToast: 'Pengaturan ekspor hemat ukuran diterapkan.',
+  smartDismiss: 'Tutup saran',
 };
 
 const en: typeof id = {
@@ -1068,6 +1080,18 @@ const en: typeof id = {
   backupExportedToast: 'Backup file downloaded.',
   backupImportedToast: 'Settings and history restored.',
   backupInvalidToast: 'Invalid or corrupted backup file.',
+  savedToFolderToast: 'Saved to phone: {path}',
+  saveFailedToast: 'Failed to save file. Try the Share button.',
+  dlSaveToPhoneBtn: 'Save to Phone',
+  dlDirectSaveBtn: 'Browser Download',
+  dlDirectSaveStartedToast: 'Download started in browser — check your Downloads folder.',
+  dlSaveTapHint: 'On mobile, tap Save to Phone if the file did not appear in Downloads.',
+  smartRecTitle: 'Smart Suggestions',
+  smartRecApplyBest: 'Apply Best',
+  smartRecAppliedToast: 'Suggestion applied — ready to process.',
+  smartPhotoAppliedToast: 'Auto enhance applied (you can Undo anytime).',
+  smartPhotoExportToast: 'Optimized export settings applied.',
+  smartDismiss: 'Dismiss',
 };
 
 const ms: typeof id = {
@@ -1349,6 +1373,18 @@ const ms: typeof id = {
   backupExportedToast: 'Fail sandaran berjaya dimuat turun.',
   backupImportedToast: 'Tetapan & sejarah berjaya dipulihkan.',
   backupInvalidToast: 'Fail sandaran tidak sah atau rosak.',
+  savedToFolderToast: 'Disimpan ke telefon: {path}',
+  saveFailedToast: 'Gagal menyimpan fail. Cuba butang Kongsi.',
+  dlSaveToPhoneBtn: 'Simpan ke Telefon',
+  dlDirectSaveBtn: 'Muat Turun Pelayar',
+  dlDirectSaveStartedToast: 'Muat turun bermula dalam pelayar — semak folder Muat Turun.',
+  dlSaveTapHint: 'Pada telefon, ketik Simpan ke Telefon jika fail belum muncul.',
+  smartRecTitle: 'Cadangan Automatik',
+  smartRecApplyBest: 'Guna Terbaik',
+  smartRecAppliedToast: 'Cadangan diterapkan — sedia diproses.',
+  smartPhotoAppliedToast: 'Penambahbaikan automatik diterapkan (boleh Undo).',
+  smartPhotoExportToast: 'Tetapan eksport jimat saiz diterapkan.',
+  smartDismiss: 'Tutup',
 };
 
 const es: typeof id = {
@@ -1630,6 +1666,18 @@ const es: typeof id = {
   backupExportedToast: 'Copia de seguridad descargada.',
   backupImportedToast: 'Ajustes e historial restaurados.',
   backupInvalidToast: 'Archivo de copia no válido o dañado.',
+  savedToFolderToast: 'Guardado en el teléfono: {path}',
+  saveFailedToast: 'No se pudo guardar el archivo. Usa Compartir.',
+  dlSaveToPhoneBtn: 'Guardar en el teléfono',
+  dlDirectSaveBtn: 'Descargar por navegador',
+  dlDirectSaveStartedToast: 'Descarga iniciada en el navegador — revisa Descargas.',
+  dlSaveTapHint: 'En el móvil, pulsa Guardar en el teléfono si no aparece en Descargas.',
+  smartRecTitle: 'Sugerencias automáticas',
+  smartRecApplyBest: 'Aplicar mejor',
+  smartRecAppliedToast: 'Sugerencia aplicada — listo para procesar.',
+  smartPhotoAppliedToast: 'Mejora automática aplicada (puedes Deshacer).',
+  smartPhotoExportToast: 'Ajustes de exportación optimizados.',
+  smartDismiss: 'Ocultar',
 };
 
 export type TranslationKeys = typeof id;

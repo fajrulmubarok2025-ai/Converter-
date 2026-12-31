@@ -94,12 +94,11 @@
 }
 
 .dark .cinema-card {
-  background-color: rgba(16, 21, 34, 0.88);
-  border: 1px solid rgba(226, 184, 107, 0.13);
+  background-color: rgba(16, 21, 34, 0.94);
+  border: 1px solid rgba(226, 184, 107, 0.14);
   box-shadow:
     0 1px 0 rgba(226, 184, 107, 0.08) inset,
     0 22px 46px -24px rgba(0, 0, 0, 0.82);
-  backdrop-filter: blur(12px);
 }
 
 /* Primary action button: Burnished Javanese Soga-Gold (Light) / Luminous Champagne-Gold (Dark) */

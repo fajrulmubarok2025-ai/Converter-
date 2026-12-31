@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Lightbulb,
   Link2,
   Merge,
   MessageCircle,
@@ -54,16 +55,20 @@ import type {
 } from '../types';
 import type {TranslationKeys} from '../i18n';
 import {
-  downloadBlob,
   formatBytes,
   isInIframe,
   isNativeCapacitor,
   sanitizeFilename,
+  saveFileToDevice,
   shareFileNative,
   shareToWhatsApp,
   stripExtension,
   type NotificationStatus,
 } from '../utils/mediaUtils';
+import {
+  analyzeVideoRecommendations,
+  type VideoRecommendation,
+} from '../utils/smartRecommend';
 import {
   captureVideoFrameAsFile,
   computeAspectGeometry,
@@ -223,7 +228,43 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const [fadeOutSec, setFadeOutSec] = useState<number>(0);
   const [ringtonePlaying, setRingtonePlaying] = useState(false);
   const [audioPreviewDur, setAudioPreviewDur] = useState<number>(0);
+  const [recsDismissed, setRecsDismissed] = useState(false);
   const lastIncomingTokenRef = useRef<number | null>(null);
+  const isIndonesian = t.clearCompleted.toLowerCase().includes('bersih');
+
+  const selectedSig = selectedItems
+    .map((it) => `${it.id}:${it.width || 0}x${it.height || 0}:${Math.round(it.duration || 0)}`)
+    .join('|');
+  useEffect(() => {
+    setRecsDismissed(false);
+  }, [selectedItems.length]);
+
+  const videoRecs = useMemo(
+    () => analyzeVideoRecommendations(selectedItems, outputFormat, isIndonesian),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedSig, outputFormat, isIndonesian],
+  );
+
+  const handleApplyVideoRec = (rec: VideoRecommendation) => {
+    if (rec.kind === 'merge') {
+      handleMergeSelected();
+      return;
+    }
+    if (rec.kind === 'split30' && rec.itemId) {
+      const target = selectedItems.find((it) => it.id === rec.itemId);
+      if (target) handleSplitWa30s(target);
+      return;
+    }
+    if (rec.preset) {
+      if (rec.preset.outputFormat) setOutputFormat(rec.preset.outputFormat);
+      if (rec.preset.compression) setCompression(rec.preset.compression);
+      if (rec.preset.resolution) setResolution(rec.preset.resolution);
+      if (rec.preset.audioBitrate) setAudioBitrate(rec.preset.audioBitrate);
+      if (rec.preset.aspectRatio) setAspectRatio(rec.preset.aspectRatio);
+      if (rec.preset.cropMode) setCropMode(rec.preset.cropMode);
+      onToast(t.smartRecAppliedToast);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -675,17 +716,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     const safeName = sanitizeFilename(job.outputFileName);
     if (isNativeCapacitor()) {
       e?.preventDefault();
-      const res = await shareFileNative(job.outputBlob, safeName, safeName);
-      if (res === 'unsupported') {
-        downloadBlob(job.outputBlob, safeName, job.outputUrl);
+      const res = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
+      if (res.method === 'filesystem' && res.location) {
+        onToast(t.savedToFolderToast.replace('{path}', res.location));
+      } else if (res.method === 'downloaded') {
         onToast(t.downloadStartedToast.replace('{name}', safeName));
+      } else if (res.method === 'failed') {
+        onToast(t.saveFailedToast);
       }
       return;
     }
 
     if (!job.outputUrl) {
       e?.preventDefault();
-      downloadBlob(job.outputBlob, safeName);
+      await saveFileToDevice(job.outputBlob, safeName);
     }
 
     if (isInIframe()) {
@@ -703,8 +747,14 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     const safeName = sanitizeFilename(job.outputFileName);
     const res = await shareFileNative(job.outputBlob, safeName, safeName);
     if (res === 'unsupported') {
-      downloadBlob(job.outputBlob, safeName, job.outputUrl);
-      onToast(t.downloadStartedToast.replace('{name}', safeName));
+      const saveRes = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
+      if (saveRes.method === 'filesystem' && saveRes.location) {
+        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
+      } else if (saveRes.method === 'downloaded') {
+        onToast(t.downloadStartedToast.replace('{name}', safeName));
+      } else if (saveRes.method === 'failed') {
+        onToast(t.saveFailedToast);
+      }
     }
   };
 
@@ -747,20 +797,24 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     if (completedJobs.length === 0) return;
     const isId = t.clearCompleted.toLowerCase().includes('bersih');
     if (isNativeCapacitor()) {
-      const first = completedJobs[0];
-      if (first?.outputBlob) {
-        const safeName = sanitizeFilename(first.outputFileName);
-        const res = await shareFileNative(first.outputBlob, safeName, safeName);
-        if (res === 'unsupported') {
-          downloadBlob(first.outputBlob, safeName, first.outputUrl);
+      let savedCount = 0;
+      for (const job of completedJobs) {
+        if (!job.outputBlob || job.outputBlob.size === 0) continue;
+        const safeName = sanitizeFilename(job.outputFileName);
+        const res = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
+        if (res.method === 'filesystem' || res.method === 'shared' || res.method === 'downloaded') {
+          savedCount += 1;
         }
       }
-      if (completedJobs.length > 1) {
+      if (savedCount > 0) {
         onToast(
-          isId
-            ? 'Bagikan satu per satu di APK agar file tersimpan aman.'
-            : 'Share each file one by one on APK to save safely.',
+          t.savedToFolderToast.replace(
+            '{path}',
+            `Documents/KlipFoto/ (${savedCount} file)`,
+          ),
         );
+      } else {
+        onToast(t.saveFailedToast);
       }
       return;
     }
@@ -773,7 +827,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     completedJobs.forEach((job, idx) => {
       setTimeout(() => {
         if (job.outputBlob && job.outputBlob.size > 0) {
-          downloadBlob(job.outputBlob, sanitizeFilename(job.outputFileName), job.outputUrl);
+          saveFileToDevice(job.outputBlob, sanitizeFilename(job.outputFileName), job.outputUrl).catch(() => {});
         }
       }, idx * 350);
     });
@@ -1167,6 +1221,67 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Automatic Smart Recommendations Strip */}
+          {selectedItems.length > 0 && videoRecs.length > 0 && !recsDismissed && (
+            <div className="rounded-2xl border border-[#C99646]/30 dark:border-[#DFB365]/25 bg-[#FBF4E6]/85 dark:bg-[#141B2D]/90 p-3.5 sm:p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Lightbulb className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                  <span className="text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] uppercase tracking-wider truncate">
+                    {t.smartRecTitle}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {videoRecs.some((r) => r.kind === 'preset') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstPreset = videoRecs.find((r) => r.kind === 'preset');
+                        if (firstPreset) handleApplyVideoRec(firstPreset);
+                      }}
+                      className="btn-cinema min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {t.smartRecApplyBest}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRecsDismissed(true)}
+                    aria-label={t.smartDismiss}
+                    className="p-1 rounded-lg text-[#7A6957] hover:text-[#1E1610] dark:text-[#A89F8F] dark:hover:text-[#F6F0E4] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-[#8A6028]/12 dark:divide-[#DFB365]/12">
+                {videoRecs.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#2E231A] dark:text-[#F4ECDF] truncate">
+                        {rec.title}
+                      </div>
+                      <div className="text-[11px] text-[#685847] dark:text-[#A89F8F] leading-snug">
+                        {rec.reason}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyVideoRec(rec)}
+                      className="min-h-[30px] px-3 rounded-lg border border-[#8A6028]/25 dark:border-[#DFB365]/25 bg-[#FFFDF9] dark:bg-[#0D1320] text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1D263C] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {rec.actionLabel}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

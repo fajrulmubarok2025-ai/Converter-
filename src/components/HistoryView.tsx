@@ -21,10 +21,10 @@ import {
 import type {AppTab, HistoryRecord, LanguageCode} from '../types';
 import type {TranslationKeys} from '../i18n';
 import {
-  downloadBlob,
   formatBytes,
   formatRelativeTime,
   sanitizeFilename,
+  saveFileToDevice,
   shareFileNative,
   shareToWhatsApp,
 } from '../utils/mediaUtils';
@@ -208,8 +208,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const handleRedownload = async (item: HistoryRecord) => {
     const blob = await loadBlobOrToast(item);
     if (!blob) return;
-    downloadBlob(blob, sanitizeFilename(item.outputName));
-    onToast(t.downloadStartedToast.replace('{name}', sanitizeFilename(item.outputName)));
+    const safeName = sanitizeFilename(item.outputName);
+    const res = await saveFileToDevice(blob, safeName);
+    if (res.method === 'filesystem' && res.location) {
+      onToast(t.savedToFolderToast.replace('{path}', res.location));
+    } else if (res.method === 'failed') {
+      onToast(t.saveFailedToast);
+    } else if (res.method === 'downloaded') {
+      onToast(t.downloadStartedToast.replace('{name}', safeName));
+    }
   };
 
   const handleShare = async (item: HistoryRecord) => {
@@ -218,8 +225,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     const safeName = sanitizeFilename(item.outputName);
     const res = await shareFileNative(blob, safeName, safeName);
     if (res === 'unsupported') {
-      downloadBlob(blob, safeName);
-      onToast(t.downloadStartedToast.replace('{name}', safeName));
+      const saveRes = await saveFileToDevice(blob, safeName);
+      if (saveRes.method === 'filesystem' && saveRes.location) {
+        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
+      } else if (saveRes.method === 'downloaded') {
+        onToast(t.downloadStartedToast.replace('{name}', safeName));
+      }
     }
   };
 

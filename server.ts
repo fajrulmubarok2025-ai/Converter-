@@ -484,7 +484,7 @@ app.use('/api/downloader', (req: Request, res: Response, next: NextFunction) => 
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Media-Title, X-Media-Engine');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, X-Media-Title, X-Media-Engine');
   }
 
   if (req.method === 'OPTIONS') {
@@ -675,31 +675,47 @@ app.post('/api/downloader/info', async (req: Request, res: Response) => {
   }
 });
 
-// Download video or audio stream
-app.post('/api/downloader/download', async (req: Request, res: Response) => {
-  const ip = req.ip || 'unknown';
-  if (!checkRateLimit(`dl:${ip}`, 8, 60_000)) {
-    res.status(429).json({error: 'Terlalu banyak unduhan dalam waktu singkat. Coba lagi sebentar.'});
-    return;
-  }
+interface DownloadTicket {
+  target: ValidatedUrl;
+  format: 'mp4' | 'mp3' | 'webm';
+  quality: string;
+  titleHint: string;
+  expiresAt: number;
+}
 
-  let target: ValidatedUrl;
-  try {
-    target = await validateMediaUrl(req.body?.url);
-  } catch (err) {
-    res.status(400).json({error: err instanceof Error ? err.message : 'Tautan tidak valid.'});
-    return;
-  }
+const downloadTickets = new Map<string, DownloadTicket>();
+const TICKET_TTL_MS = 3 * 60 * 1000;
+const MAX_ACTIVE_TICKETS = 200;
 
-  const rawFormat = typeof req.body?.format === 'string' ? req.body.format.toLowerCase() : 'mp4';
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, ticket] of downloadTickets.entries()) {
+    if (ticket.expiresAt <= now) {
+      downloadTickets.delete(token);
+    }
+  }
+}, 60_000).unref();
+
+function normalizeDownloadParams(body: Record<string, unknown> | undefined) {
+  const rawFormat = typeof body?.format === 'string' ? body.format.toLowerCase() : 'mp4';
   const format: 'mp4' | 'mp3' | 'webm' =
     rawFormat === 'mp3' ? 'mp3' : rawFormat === 'webm' ? 'webm' : 'mp4';
-  const rawQuality = typeof req.body?.quality === 'string' ? req.body.quality : '720';
+  const rawQuality = typeof body?.quality === 'string' ? body.quality : '720';
   const quality = format === 'mp3'
     ? (AUDIO_BITRATES.has(rawQuality) ? rawQuality : '192')
     : (VIDEO_QUALITIES.has(rawQuality) ? rawQuality : '720');
-  const titleHint = typeof req.body?.title === 'string' ? req.body.title : '';
+  const titleHint = typeof body?.title === 'string' ? body.title.slice(0, 180) : '';
+  return {format, quality, titleHint};
+}
 
+async function executeMediaDownloadStream(
+  req: Request,
+  res: Response,
+  target: ValidatedUrl,
+  format: 'mp4' | 'mp3' | 'webm',
+  quality: string,
+  titleHint: string,
+): Promise<void> {
   // 1) Direct public media URL proxy (with optional ffmpeg MP3 extraction)
   if (target.isDirect) {
     const jobDir = path.resolve(DOWNLOADS_ROOT, crypto.randomUUID());
@@ -971,6 +987,95 @@ app.post('/api/downloader/download', async (req: Request, res: Response) => {
   } finally {
     await fsp.rm(jobDir, {recursive: true, force: true}).catch(() => {});
   }
+}
+
+// Create short-lived single-use ticket for direct OS/browser DownloadManager downloads
+app.post('/api/downloader/ticket', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`ticket:${ip}`, 15, 60_000)) {
+    res.status(429).json({error: 'Terlalu banyak permintaan. Coba lagi sebentar.'});
+    return;
+  }
+
+  let target: ValidatedUrl;
+  try {
+    target = await validateMediaUrl(req.body?.url);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Tautan tidak valid.'});
+    return;
+  }
+
+  if (downloadTickets.size >= MAX_ACTIVE_TICKETS) {
+    const oldestKey = downloadTickets.keys().next().value;
+    if (oldestKey) downloadTickets.delete(oldestKey);
+  }
+
+  const {format, quality, titleHint} = normalizeDownloadParams(req.body as Record<string, unknown>);
+  const token = crypto.randomBytes(24).toString('base64url');
+  downloadTickets.set(token, {
+    target,
+    format,
+    quality,
+    titleHint,
+    expiresAt: Date.now() + TICKET_TTL_MS,
+  });
+
+  res.json({
+    token,
+    path: `/api/downloader/stream/${token}`,
+    expiresIn: Math.floor(TICKET_TTL_MS / 1000),
+  });
+});
+
+// Direct GET download stream using single-use ticket (lets Android Chrome / OS DownloadManager save directly)
+app.get('/api/downloader/stream/:token', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`dl:${ip}`, 8, 60_000)) {
+    res.status(429).json({error: 'Terlalu banyak unduhan dalam waktu singkat. Coba lagi sebentar.'});
+    return;
+  }
+
+  const token = typeof req.params.token === 'string' ? req.params.token : '';
+  if (!/^[A-Za-z0-9_-]{24,64}$/.test(token)) {
+    res.status(400).json({error: 'Tiket unduhan tidak valid.'});
+    return;
+  }
+
+  const ticket = downloadTickets.get(token);
+  downloadTickets.delete(token);
+  if (!ticket || ticket.expiresAt <= Date.now()) {
+    res.status(410).json({error: 'Tiket unduhan sudah kedaluwarsa. Silakan ulangi.'});
+    return;
+  }
+
+  await executeMediaDownloadStream(
+    req,
+    res,
+    ticket.target,
+    ticket.format,
+    ticket.quality,
+    ticket.titleHint,
+  );
+});
+
+// Download video or audio stream
+app.post('/api/downloader/download', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`dl:${ip}`, 8, 60_000)) {
+    res.status(429).json({error: 'Terlalu banyak unduhan dalam waktu singkat. Coba lagi sebentar.'});
+    return;
+  }
+
+  let target: ValidatedUrl;
+  try {
+    target = await validateMediaUrl(req.body?.url);
+  } catch (err) {
+    res.status(400).json({error: err instanceof Error ? err.message : 'Tautan tidak valid.'});
+    return;
+  }
+
+  const {format, quality, titleHint} = normalizeDownloadParams(req.body as Record<string, unknown>);
+  await executeMediaDownloadStream(req, res, target, format, quality, titleHint);
 });
 
 // Return JSON 404 for unknown API routes in both dev and prod
@@ -983,7 +1088,7 @@ async function startServer() {
   if (!IS_PROD) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {middlewareMode: true, hmr: false, ws: false},
       appType: 'spa',
     });
     app.use(vite.middlewares);

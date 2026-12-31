@@ -236,6 +236,10 @@ export const CollageModal: React.FC<CollageModalProps> = ({
   const [radius, setRadius] = useState(16);
   const [bg, setBg] = useState<CollageBg>('batik_gold');
   const [saving, setSaving] = useState(false);
+  const itemsRef = useRef<CollagePhotoItem[]>([]);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const renderCollage = useCallback(
     (targetCanvas: HTMLCanvasElement, targetW: number, targetH: number) => {
@@ -310,9 +314,8 @@ export const CollageModal: React.FC<CollageModalProps> = ({
 
   useEffect(() => {
     return () => {
-      items.forEach((it) => URL.revokeObjectURL(it.url));
+      itemsRef.current.forEach((it) => URL.revokeObjectURL(it.url));
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!open) return null;
@@ -391,7 +394,7 @@ export const CollageModal: React.FC<CollageModalProps> = ({
     try {
       const result = await exportBlob();
       if (!result) return;
-      saveToGalleryOrDownload(result.blob, result.fileName);
+      const saveRes = await saveToGalleryOrDownload(result.blob, result.fileName);
       onRecordHistory(
         {
           id: `col_${Date.now()}`,
@@ -408,7 +411,13 @@ export const CollageModal: React.FC<CollageModalProps> = ({
         },
         result.blob,
       );
-      onToast(t.collageSavedToast);
+      if (saveRes.method === 'filesystem' && saveRes.location) {
+        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
+      } else if (saveRes.method === 'failed') {
+        onToast(t.saveFailedToast);
+      } else if (saveRes.method !== 'aborted') {
+        onToast(t.collageSavedToast);
+      }
     } finally {
       setSaving(false);
     }

@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Lightbulb,
   MessageCircle,
   Palette,
   Plus,
@@ -21,6 +22,7 @@ import {
   Type,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   BlurRegion,
@@ -54,6 +56,11 @@ import {
 } from '../utils/mediaUtils';
 import {BatchPhotoModal} from './BatchPhotoModal';
 import {CollageModal} from './CollageModal';
+import {
+  analyzePhotoRecommendations,
+  type PhotoAnalysisResult,
+  type PhotoRecommendation,
+} from '../utils/smartRecommend';
 
 interface PhotoEditorProps {
   t: TranslationKeys;
@@ -152,7 +159,10 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [collageOpen, setCollageOpen] = useState(false);
+  const [photoAnalysis, setPhotoAnalysis] = useState<PhotoAnalysisResult | null>(null);
+  const [photoRecsDismissed, setPhotoRecsDismissed] = useState(false);
   const [wmRenderTick, setWmRenderTick] = useState(0);
+  const isIndonesian = t.saveToGallery.toLowerCase().includes('simpan');
   const lastIncomingTokenRef = useRef<number | null>(null);
   const lastBatchTokenRef = useRef<number | null>(null);
   const lastCollageTokenRef = useRef<number | null>(null);
@@ -280,6 +290,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
       setSelectedLayerId(null);
       setSelectedBlurId(null);
       setActiveTool('filter');
+      setPhotoRecsDismissed(false);
+      setPhotoAnalysis(analyzePhotoRecommendations(img, fileSize, isIndonesian));
     };
     img.onerror = () => {
       if (url.startsWith('blob:')) URL.revokeObjectURL(url);
@@ -804,7 +816,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         },
         blob,
       );
-      if (result === 'downloaded') {
+      if (result.method === 'filesystem' && result.location) {
+        onToast(t.savedToFolderToast.replace('{path}', result.location));
+      } else if (result.method === 'failed') {
+        onToast(t.saveFailedToast);
+      } else if (result.method === 'downloaded') {
         onToast(t.gallerySavedToast);
       }
     } catch {
@@ -1023,8 +1039,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   return (
     <div className="space-y-5">
       {/* Compact Editor Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -1038,19 +1054,19 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Upload className="w-4 h-4" />
+            <Upload className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
             <span>{t.openNewPhoto}</span>
           </button>
 
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] p-0.5">
+          <div className="flex items-center gap-1 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] p-0.5">
             <button
               type="button"
               onClick={handleUndo}
               disabled={past.length === 0}
               title={`${t.undo} (Ctrl+Z)`}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Undo2 className="w-4 h-4" />
               <span className="hidden sm:inline">{t.undo}</span>
@@ -1060,7 +1076,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
               onClick={handleRedo}
               disabled={future.length === 0}
               title={`${t.redo} (Ctrl+Y)`}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               <Redo2 className="w-4 h-4" />
               <span className="hidden sm:inline">{t.redo}</span>
@@ -1072,7 +1088,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
             onPointerDown={() => setCompareOriginal(true)}
             onPointerUp={() => setCompareOriginal(false)}
             onPointerLeave={() => setCompareOriginal(false)}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap select-none"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] cursor-pointer whitespace-nowrap select-none"
           >
             <Eye className="w-4 h-4" />
             <span className="hidden sm:inline">{t.compareHold}</span>
@@ -1086,7 +1102,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                 setSelectedLayerId(null);
                 setSelectedBlurId(null);
               }}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131822] text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#5A4733] dark:text-[#C8BFA9] hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
             >
               <span>{t.resetAllEdits}</span>
             </button>
@@ -1111,12 +1127,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         </div>
 
         {/* Quick Export & WhatsApp actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleSaveGallery}
             disabled={isExporting}
-            className="btn-cinema inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+            className="btn-cinema flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
             <span>{t.saveToGallery}</span>
@@ -1125,7 +1141,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
             type="button"
             onClick={handleShareWA}
             disabled={isExporting}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
             <MessageCircle className="w-4 h-4" />
             <span>{t.sendWhatsApp}</span>
@@ -1232,8 +1248,84 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
           </div>
         </div>
 
-        {/* Right: Tool Tabs & Inspector */}
-        <div className="lg:col-span-4 cinema-card rounded-3xl overflow-hidden">
+        {/* Right: Smart Suggestions + Tool Tabs & Inspector */}
+        <div className="lg:col-span-4 space-y-3">
+          {photoAnalysis && photoAnalysis.recommendations.length > 0 && !photoRecsDismissed && (
+            <div className="rounded-2xl border border-[#C99646]/30 dark:border-[#DFB365]/25 bg-[#FBF4E6]/90 dark:bg-[#141B2D]/95 p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] uppercase tracking-wider">
+                    <Lightbulb className="w-3.5 h-3.5 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                    <span>{t.smartRecTitle}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[#685847] dark:text-[#A89F8F]">
+                    {photoAnalysis.summary}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPhotoRecsDismissed(true)}
+                  aria-label={t.smartDismiss}
+                  className="p-1 rounded-lg text-[#7A6957] hover:text-[#1E1610] dark:text-[#A89F8F] dark:hover:text-[#F6F0E4] cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="divide-y divide-[#8A6028]/12 dark:divide-[#DFB365]/12">
+                {photoAnalysis.recommendations.map((rec: PhotoRecommendation) => (
+                  <div
+                    key={rec.id}
+                    className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#2E231A] dark:text-[#F4ECDF] truncate">
+                        {rec.title}
+                      </div>
+                      <div className="text-[11px] text-[#685847] dark:text-[#A89F8F] leading-snug">
+                        {rec.reason}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (rec.kind === 'adjust' && rec.adjustments) {
+                          commitState((prev) => ({
+                            ...prev,
+                            adjustments: {
+                              ...prev.adjustments,
+                              ...rec.adjustments,
+                            },
+                          }));
+                          setActiveTool('adjust');
+                          onToast(t.smartPhotoAppliedToast);
+                        } else if (rec.kind === 'export' && rec.exportConfig) {
+                          if (rec.exportConfig.format) setExportFormat(rec.exportConfig.format);
+                          if (rec.exportConfig.res) setExportRes(rec.exportConfig.res);
+                          if (rec.exportConfig.quality) setExportQuality(rec.exportConfig.quality);
+                          if (rec.exportConfig.targetSize) setTargetSize(rec.exportConfig.targetSize);
+                          setActiveTool('export');
+                          onToast(t.smartPhotoExportToast);
+                        } else if (rec.kind === 'crop' && rec.cropPreset) {
+                          applyAspectPreset(rec.cropPreset.id, rec.cropPreset.ratio);
+                          setActiveTool('crop');
+                          onToast(t.smartRecAppliedToast);
+                        }
+                      }}
+                      className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                        rec.kind === 'adjust'
+                          ? 'btn-cinema'
+                          : 'border border-[#8A6028]/25 dark:border-[#DFB365]/25 bg-[#FFFDF9] dark:bg-[#0D1320] text-[#7F5318] dark:text-[#DFB365]'
+                      }`}
+                    >
+                      {rec.actionLabel}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="cinema-card rounded-3xl overflow-hidden">
           {/* Tool Tabs Strip */}
           <div className="flex overflow-x-auto no-scrollbar border-b border-[#8A6028]/14 dark:border-[#DFB365]/14 px-2 pt-2 gap-1">
             {tools.map((tool) => {
@@ -2350,6 +2442,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                 </div>
               </div>
             )}
+          </div>
           </div>
         </div>
       </div>

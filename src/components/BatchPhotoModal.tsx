@@ -249,16 +249,28 @@ export const BatchPhotoModal: React.FC<BatchPhotoModalProps> = ({
 
   const handleDownloadOne = async (item: BatchItem) => {
     if (!item.outputBlob || !item.outputName) return;
-    await saveToGalleryOrDownload(item.outputBlob, item.outputName);
+    const res = await saveToGalleryOrDownload(item.outputBlob, item.outputName);
+    if (res.method === 'filesystem' && res.location) {
+      onToast(t.savedToFolderToast.replace('{path}', res.location));
+    } else if (res.method === 'failed') {
+      onToast(t.saveFailedToast);
+    } else if (res.method === 'downloaded') {
+      onToast(t.gallerySavedToast);
+    }
   };
 
   const handleDownloadAll = async () => {
     const done = items.filter((i) => i.status === 'done' && i.outputBlob && i.outputName);
+    let savedCount = 0;
     for (const item of done) {
       if (item.outputBlob && item.outputName) {
-        await saveToGalleryOrDownload(item.outputBlob, item.outputName);
-        await new Promise((r) => setTimeout(r, 180));
+        const res = await saveToGalleryOrDownload(item.outputBlob, item.outputName);
+        if (res.method !== 'failed' && res.method !== 'aborted') savedCount += 1;
+        await new Promise((r) => setTimeout(r, 250));
       }
+    }
+    if (savedCount > 0) {
+      onToast(t.batchDoneToast.replace('{count}', String(savedCount)));
     }
   };
 

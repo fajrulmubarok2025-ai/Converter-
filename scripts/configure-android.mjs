@@ -72,9 +72,17 @@ const requiredPermissions = [
 ];
 
 const missing = requiredPermissions.filter((p) => !manifest.includes(p));
+const extraLines = [];
 if (missing.length > 0) {
-  const block = missing.map((p) => `    <uses-permission android:name="${p}" />`).join('\n') + '\n';
-  manifest = manifest.replace('<application', `${block}    <application`);
+  extraLines.push(...missing.map((p) => `    <uses-permission android:name="${p}" />`));
+}
+if (!manifest.includes('android.permission.WRITE_EXTERNAL_STORAGE')) {
+  extraLines.push(
+    '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+  );
+}
+if (extraLines.length > 0) {
+  manifest = manifest.replace('<application', `${extraLines.join('\n')}\n    <application`);
 }
 
 if (manifest.includes('android:icon=')) {

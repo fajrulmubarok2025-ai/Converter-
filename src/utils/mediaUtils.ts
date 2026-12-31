@@ -61,16 +61,50 @@ interface NativeLocalNotificationsPlugin {
   }) => Promise<void>;
 }
 
+interface NativeFilesystemPlugin {
+  writeFile: (opts: {
+    path: string;
+    data: string;
+    directory: string;
+    recursive?: boolean;
+  }) => Promise<{uri: string}>;
+  appendFile?: (opts: {
+    path: string;
+    data: string;
+    directory: string;
+  }) => Promise<void>;
+  getUri?: (opts: {path: string; directory: string}) => Promise<{uri: string}>;
+  requestPermissions?: () => Promise<{publicStorage?: string}>;
+}
+
+interface NativeSharePlugin {
+  share: (opts: {
+    title?: string;
+    text?: string;
+    url?: string;
+    files?: string[];
+    dialogTitle?: string;
+  }) => Promise<unknown>;
+}
+
 function getCapacitorObject(): {
   isNativePlatform?: () => boolean;
-  Plugins?: {LocalNotifications?: NativeLocalNotificationsPlugin};
+  Plugins?: {
+    LocalNotifications?: NativeLocalNotificationsPlugin;
+    Filesystem?: NativeFilesystemPlugin;
+    Share?: NativeSharePlugin;
+  };
 } | undefined {
   if (typeof window === 'undefined') return undefined;
   return (
     window as unknown as {
       Capacitor?: {
         isNativePlatform?: () => boolean;
-        Plugins?: {LocalNotifications?: NativeLocalNotificationsPlugin};
+        Plugins?: {
+          LocalNotifications?: NativeLocalNotificationsPlugin;
+          Filesystem?: NativeFilesystemPlugin;
+          Share?: NativeSharePlugin;
+        };
       };
     }
   ).Capacitor;
@@ -91,6 +125,85 @@ function getNativeLocalNotifications(): NativeLocalNotificationsPlugin | null {
     return null;
   }
   return plugin;
+}
+
+function getNativeFilesystem(): NativeFilesystemPlugin | null {
+  if (!isNativeCapacitor()) return null;
+  const plugin = getCapacitorObject()?.Plugins?.Filesystem;
+  if (!plugin || typeof plugin.writeFile !== 'function') return null;
+  return plugin;
+}
+
+function getNativeShare(): NativeSharePlugin | null {
+  if (!isNativeCapacitor()) return null;
+  const plugin = getCapacitorObject()?.Plugins?.Share;
+  if (!plugin || typeof plugin.share !== 'function') return null;
+  return plugin;
+}
+
+function arrayBufferToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Writes a Blob to Capacitor native storage in 768 KB chunks (multiple of 3 bytes for clean base64)
+ * so large videos do not OOM crash Android WebView.
+ */
+async function writeBlobToCapacitor(
+  fs: NativeFilesystemPlugin,
+  blob: Blob,
+  relativePath: string,
+  directory: 'DOCUMENTS' | 'CACHE',
+): Promise<string> {
+  const chunkSize = 768 * 1024; // 786,432 bytes (divisible by 3)
+  const canAppend = typeof fs.appendFile === 'function' && blob.size > chunkSize;
+
+  if (!canAppend) {
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const res = await fs.writeFile({
+      path: relativePath,
+      data: arrayBufferToBase64(buf),
+      directory,
+      recursive: true,
+    });
+    return res?.uri || '';
+  }
+
+  let offset = 0;
+  let finalUri = '';
+  while (offset < blob.size) {
+    const slice = blob.slice(offset, Math.min(offset + chunkSize, blob.size));
+    const buf = new Uint8Array(await slice.arrayBuffer());
+    const b64 = arrayBufferToBase64(buf);
+    if (offset === 0) {
+      const res = await fs.writeFile({
+        path: relativePath,
+        data: b64,
+        directory,
+        recursive: true,
+      });
+      finalUri = res?.uri || '';
+    } else {
+      await fs.appendFile!({
+        path: relativePath,
+        data: b64,
+        directory,
+      });
+    }
+    offset += chunkSize;
+  }
+
+  if (!finalUri && typeof fs.getUri === 'function') {
+    const uriRes = await fs.getUri({path: relativePath, directory}).catch(() => null);
+    finalUri = uriRes?.uri || '';
+  }
+  return finalUri;
 }
 
 let nativeChannelReady = false;
@@ -130,22 +243,66 @@ export function downloadBlob(blob: Blob, filename: string, existingUrl?: string)
 
   // Keep temporary blob URLs alive long enough for Android DownloadManager and large video files
   if (ownsUrl) {
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   }
   return true;
 }
 
 /**
- * Shares or saves a file via the OS native share sheet (works reliably on Android WebView/Capacitor & iOS
- * where synthetic blob <a download> clicks may be ignored).
+ * Triggers a direct GET download using the OS browser / DownloadManager
+ * (bypasses JS RAM buffering and works reliably on Android Chrome & Samsung Internet).
+ */
+export function triggerDirectUrlDownload(url: string, filename?: string): boolean {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  const a = document.createElement('a');
+  a.href = url;
+  if (filename) a.download = sanitizeFilename(filename);
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return true;
+}
+
+/**
+ * Shares or saves a file via the OS native share sheet:
+ * 1) Inside Capacitor Android APK, writes temp file to Cache and launches native Share plugin.
+ * 2) On mobile web browsers, uses Web Share Level 2 navigator.share({files}).
  */
 export async function shareFileNative(
   blob: Blob,
   filename: string,
   title?: string,
+  text?: string,
 ): Promise<'shared' | 'unsupported' | 'aborted'> {
   if (!blob || blob.size === 0) return 'unsupported';
   const safeName = sanitizeFilename(filename);
+
+  const nativeFs = getNativeFilesystem();
+  const nativeShare = getNativeShare();
+  if (nativeFs && nativeShare) {
+    try {
+      const cachePath = `share/${Date.now()}_${safeName}`;
+      const uri = await writeBlobToCapacitor(nativeFs, blob, cachePath, 'CACHE');
+      if (uri) {
+        await nativeShare.share({
+          title: title || safeName,
+          text,
+          url: uri,
+          files: [uri],
+          dialogTitle: title || safeName,
+        });
+        return 'shared';
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('cancel') || msg.includes('abort')) {
+        return 'aborted';
+      }
+    }
+  }
+
   const file = new File([blob], safeName, {type: blob.type || 'application/octet-stream'});
 
   if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
@@ -154,6 +311,7 @@ export async function shareFileNative(
         await navigator.share({
           files: [file],
           title: title || safeName,
+          ...(text ? {text} : {}),
         });
         return 'shared';
       }
@@ -166,32 +324,83 @@ export async function shareFileNative(
   return 'unsupported';
 }
 
+export interface SaveFileResult {
+  method: 'filesystem' | 'shared' | 'downloaded' | 'aborted' | 'failed';
+  location?: string;
+}
+
 /**
- * Saves edited photo/media to Gallery via native share sheet when supported on mobile,
- * otherwise triggers a standard local file download.
+ * Reliable multi-platform file saver for Android APK, mobile browsers, and desktop:
+ * - On Capacitor Android APK: saves directly to Documents/KlipFoto/<file> using chunked writes
+ *   (falls back to Cache + native Share sheet if Documents write is restricted).
+ * - On web/PWA: triggers a clean file download (returns 'downloaded').
+ */
+export async function saveFileToDevice(
+  blob: Blob,
+  filename: string,
+  existingUrl?: string,
+): Promise<SaveFileResult> {
+  if (!blob || blob.size === 0) return {method: 'failed'};
+  const safeName = sanitizeFilename(filename);
+
+  const nativeFs = getNativeFilesystem();
+  if (nativeFs) {
+    try {
+      if (typeof nativeFs.requestPermissions === 'function') {
+        await nativeFs.requestPermissions().catch(() => {});
+      }
+      const uniquePath = `KlipFoto/${safeName}`;
+      await writeBlobToCapacitor(nativeFs, blob, uniquePath, 'DOCUMENTS');
+      return {method: 'filesystem', location: `Documents/${uniquePath}`};
+    } catch {
+      const shared = await shareFileNative(blob, safeName, safeName);
+      if (shared === 'shared' || shared === 'aborted') {
+        return {method: shared};
+      }
+    }
+  }
+
+  if (isNativeCapacitor()) {
+    const shared = await shareFileNative(blob, safeName, safeName);
+    if (shared === 'shared' || shared === 'aborted') {
+      return {method: shared};
+    }
+  }
+
+  const ok = downloadBlob(blob, safeName, existingUrl);
+  return {method: ok ? 'downloaded' : 'failed'};
+}
+
+/**
+ * Saves edited photo/media to device folder (APK), Gallery/Share sheet (mobile), or Downloads (web).
  */
 export async function saveToGalleryOrDownload(
   blob: Blob,
   filename: string,
-): Promise<'shared' | 'downloaded'> {
-  const isTouchMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+): Promise<SaveFileResult> {
+  if (!blob || blob.size === 0) return {method: 'failed'};
   const safeName = sanitizeFilename(filename);
 
-  if (isTouchMobile || isNativeCapacitor()) {
+  if (isNativeCapacitor()) {
+    return saveFileToDevice(blob, safeName);
+  }
+
+  const isTouchMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (isTouchMobile) {
     const shareResult = await shareFileNative(blob, safeName, safeName);
     if (shareResult === 'shared' || shareResult === 'aborted') {
-      return 'shared';
+      return {method: shareResult};
     }
   }
 
-  downloadBlob(blob, safeName);
-  return 'downloaded';
+  const ok = downloadBlob(blob, safeName);
+  return {method: ok ? 'downloaded' : 'failed'};
 }
 
 /**
  * Sends a converted video/audio/photo directly to WhatsApp:
- * - On mobile/browsers supporting Web Share Level 2 files, opens native share sheet so user can tap WhatsApp directly.
- * - On desktop/fallback, downloads the file and opens WhatsApp share link with caption text.
+ * - On Capacitor APK & browsers supporting Web Share Level 2 files, opens native share sheet so user can tap WhatsApp directly.
+ * - On desktop/fallback, saves the file and opens WhatsApp share link with caption text.
  */
 export async function shareToWhatsApp(
   blob: Blob,
@@ -199,26 +408,12 @@ export async function shareToWhatsApp(
   captionText: string,
 ): Promise<'native' | 'link'> {
   const safeName = sanitizeFilename(filename);
-  const file = new File([blob], safeName, {type: blob.type || 'application/octet-stream'});
-
-  if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-    try {
-      if (navigator.canShare({files: [file]})) {
-        await navigator.share({
-          files: [file],
-          title: safeName,
-          text: captionText,
-        });
-        return 'native';
-      }
-    } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') {
-        return 'native';
-      }
-    }
+  const shared = await shareFileNative(blob, safeName, safeName, captionText);
+  if (shared === 'shared' || shared === 'aborted') {
+    return 'native';
   }
 
-  downloadBlob(blob, safeName);
+  await saveFileToDevice(blob, safeName);
   const waUrl = `https://wa.me/?text=${encodeURIComponent(captionText)}`;
   const a = document.createElement('a');
   a.href = waUrl;

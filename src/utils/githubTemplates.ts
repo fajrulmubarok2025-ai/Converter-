@@ -53,9 +53,9 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Setup Capacitor Android & native Local Notifications
+      - name: Setup Capacitor Android & native plugins (Notifications, Filesystem, Share)
         run: |
-          npm install --legacy-peer-deps --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/local-notifications@^7
+          npm install --legacy-peer-deps --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/local-notifications@^7 @capacitor/filesystem@^7 @capacitor/share@^7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
