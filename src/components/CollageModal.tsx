@@ -11,7 +11,11 @@ import {
 } from 'lucide-react';
 import type {HistoryRecord} from '../types';
 import type {TranslationKeys} from '../i18n';
-import {saveToGalleryOrDownload, shareToWhatsApp} from '../utils/mediaUtils';
+import {
+  formatSaveResultToast,
+  saveToGalleryOrDownload,
+  shareToWhatsApp,
+} from '../utils/mediaUtils';
 
 type CollageLayout = 'grid' | 'side' | 'stack' | 'hero' | 'story';
 type CollageBg = 'ivory' | 'dark' | 'batik_gold' | 'white';
@@ -411,13 +415,8 @@ export const CollageModal: React.FC<CollageModalProps> = ({
         },
         result.blob,
       );
-      if (saveRes.method === 'filesystem' && saveRes.location) {
-        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
-      } else if (saveRes.method === 'failed') {
-        onToast(t.saveFailedToast);
-      } else if (saveRes.method !== 'aborted') {
-        onToast(t.collageSavedToast);
-      }
+      const msg = formatSaveResultToast(saveRes, t, result.fileName, t.collageSavedToast);
+      if (msg) onToast(msg);
     } finally {
       setSaving(false);
     }

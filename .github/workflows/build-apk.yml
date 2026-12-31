@@ -61,7 +61,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure version, signing, permissions & clean stale icons
+      - name: Configure version, signing, permissions, MediaStore bridge & clean stale icons
         run: node scripts/configure-android.mjs
 
       - name: Install KlipFoto Android launcher & notification icons

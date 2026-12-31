@@ -50,6 +50,7 @@ import {
 import {loadWatermarkLogoDataUrl} from '../utils/logoLoader';
 import {
   formatBytes,
+  formatSaveResultToast,
   saveToGalleryOrDownload,
   shareToWhatsApp,
   stripExtension,
@@ -816,13 +817,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         },
         blob,
       );
-      if (result.method === 'filesystem' && result.location) {
-        onToast(t.savedToFolderToast.replace('{path}', result.location));
-      } else if (result.method === 'failed') {
-        onToast(t.saveFailedToast);
-      } else if (result.method === 'downloaded') {
-        onToast(t.gallerySavedToast);
-      }
+      const msg = formatSaveResultToast(result, t, fileName, t.gallerySavedToast);
+      if (msg) onToast(msg);
     } catch {
       onToast(t.photoExportError);
     } finally {

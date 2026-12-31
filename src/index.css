@@ -187,7 +187,11 @@ input[type='range'].studio-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
-/* Safe area padding helper for mobile bottom bar */
+/* Safe area padding helpers for mobile status bar and bottom bar */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }

@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   Download,
   Eye,
   EyeOff,
@@ -23,6 +24,9 @@ import type {TranslationKeys} from '../i18n';
 import {
   formatBytes,
   formatRelativeTime,
+  formatSaveResultToast,
+  hasNativeFileSaver,
+  isNativeCapacitor,
   sanitizeFilename,
   saveFileToDevice,
   shareFileNative,
@@ -210,13 +214,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     if (!blob) return;
     const safeName = sanitizeFilename(item.outputName);
     const res = await saveFileToDevice(blob, safeName);
-    if (res.method === 'filesystem' && res.location) {
-      onToast(t.savedToFolderToast.replace('{path}', res.location));
-    } else if (res.method === 'failed') {
-      onToast(t.saveFailedToast);
-    } else if (res.method === 'downloaded') {
-      onToast(t.downloadStartedToast.replace('{name}', safeName));
-    }
+    const msg = formatSaveResultToast(res, t, safeName);
+    if (msg) onToast(msg);
   };
 
   const handleShare = async (item: HistoryRecord) => {
@@ -226,11 +225,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     const res = await shareFileNative(blob, safeName, safeName);
     if (res === 'unsupported') {
       const saveRes = await saveFileToDevice(blob, safeName);
-      if (saveRes.method === 'filesystem' && saveRes.location) {
-        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
-      } else if (saveRes.method === 'downloaded') {
-        onToast(t.downloadStartedToast.replace('{name}', safeName));
-      }
+      const msg = formatSaveResultToast(saveRes, t, safeName);
+      if (msg) onToast(msg);
     }
   };
 
@@ -355,6 +351,30 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Honest warning banner ONLY when running inside an older APK without native file saver */}
+      {isNativeCapacitor() && !hasNativeFileSaver() && (
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 dark:bg-amber-400/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                {t.nativeUpdateBannerTitle}
+              </div>
+              <p className="text-xs text-amber-800/90 dark:text-amber-200/80">
+                {t.nativeUpdateBannerDesc}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('updates')}
+            className="btn-cinema min-h-[38px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {t.nativeUpdateBannerBtn}
+          </button>
+        </div>
+      )}
 
       {/* Summary metrics row */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 max-w-3xl">

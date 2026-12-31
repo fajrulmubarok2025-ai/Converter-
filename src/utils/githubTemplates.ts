@@ -25,7 +25,7 @@ jobs:
           if [[ "\${{ github.ref }}" == refs/tags/v* ]]; then
             VERSION_NAME="\${GITHUB_REF_NAME#v}"
           else
-            VERSION_NAME="1.1.\${{ github.run_number }}"
+            VERSION_NAME="1.2.\${{ github.run_number }}"
           fi
           echo "VERSION_NAME=\${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=\${VERSION_CODE}" >> "$GITHUB_ENV"
@@ -150,7 +150,7 @@ jobs:
             echo "SIGN_KEY_PASS=android" >> "$GITHUB_ENV"
           fi
 
-      - name: Configure version, signing, permissions & clean stale icons
+      - name: Configure version, signing, permissions, MediaStore bridge & clean stale icons
         run: node scripts/configure-android.mjs
 
       - name: Build Android APK

@@ -56,6 +56,7 @@ import type {
 import type {TranslationKeys} from '../i18n';
 import {
   formatBytes,
+  formatSaveResultToast,
   isInIframe,
   isNativeCapacitor,
   sanitizeFilename,
@@ -717,13 +718,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     if (isNativeCapacitor()) {
       e?.preventDefault();
       const res = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
-      if (res.method === 'filesystem' && res.location) {
-        onToast(t.savedToFolderToast.replace('{path}', res.location));
-      } else if (res.method === 'downloaded') {
-        onToast(t.downloadStartedToast.replace('{name}', safeName));
-      } else if (res.method === 'failed') {
-        onToast(t.saveFailedToast);
-      }
+      const msg = formatSaveResultToast(res, t, safeName);
+      if (msg) onToast(msg);
       return;
     }
 
@@ -748,13 +744,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     const res = await shareFileNative(job.outputBlob, safeName, safeName);
     if (res === 'unsupported') {
       const saveRes = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
-      if (saveRes.method === 'filesystem' && saveRes.location) {
-        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
-      } else if (saveRes.method === 'downloaded') {
-        onToast(t.downloadStartedToast.replace('{name}', safeName));
-      } else if (saveRes.method === 'failed') {
-        onToast(t.saveFailedToast);
-      }
+      const msg = formatSaveResultToast(saveRes, t, safeName);
+      if (msg) onToast(msg);
     }
   };
 
@@ -798,21 +789,28 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     const isId = t.clearCompleted.toLowerCase().includes('bersih');
     if (isNativeCapacitor()) {
       let savedCount = 0;
+      let needsUpdate = false;
       for (const job of completedJobs) {
         if (!job.outputBlob || job.outputBlob.size === 0) continue;
         const safeName = sanitizeFilename(job.outputFileName);
         const res = await saveFileToDevice(job.outputBlob, safeName, job.outputUrl);
-        if (res.method === 'filesystem' || res.method === 'shared' || res.method === 'downloaded') {
+        if (res.method === 'native_needs_update') {
+          needsUpdate = true;
+          break;
+        }
+        if (
+          res.method === 'mediastore' ||
+          res.method === 'filesystem' ||
+          res.method === 'shared' ||
+          res.method === 'downloaded'
+        ) {
           savedCount += 1;
         }
       }
-      if (savedCount > 0) {
-        onToast(
-          t.savedToFolderToast.replace(
-            '{path}',
-            `Documents/KlipFoto/ (${savedCount} file)`,
-          ),
-        );
+      if (needsUpdate) {
+        onToast(t.nativeNeedsUpdateToast);
+      } else if (savedCount > 0) {
+        onToast(t.savedToFolderToast.replace('{path}', `KlipFoto (${savedCount} file)`));
       } else {
         onToast(t.saveFailedToast);
       }

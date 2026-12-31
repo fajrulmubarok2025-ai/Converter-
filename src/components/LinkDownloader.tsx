@@ -36,6 +36,7 @@ import type {
 import type {TranslationKeys} from '../i18n';
 import {
   formatBytes,
+  formatSaveResultToast,
   isNativeCapacitor,
   playCompletionChime,
   sanitizeFilename,
@@ -539,13 +540,13 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
         blob,
       );
 
-      if (saveRes.method === 'filesystem' && saveRes.location) {
-        onToast(t.savedToFolderToast.replace('{path}', saveRes.location));
-      } else if (saveRes.method === 'failed') {
-        onToast(t.saveFailedToast);
-      } else {
-        onToast(t.dlSuccessToast.replace('{name}', fileName));
-      }
+      const msg = formatSaveResultToast(
+        saveRes,
+        t,
+        fileName,
+        t.dlSuccessToast.replace('{name}', fileName),
+      );
+      if (msg) onToast(msg);
 
       const notifBody = t.dlNotifDoneBody.replace('{name}', fileName);
       const delivered = await showCompletionNotification(t.dlNotifDoneTitle, notifBody);
@@ -595,13 +596,8 @@ export const LinkDownloader: React.FC<LinkDownloaderProps> = ({
 
   const handleSaveBlobToPhone = async (blob: Blob, fileName: string, existingUrl?: string) => {
     const res = await saveFileToDevice(blob, fileName, existingUrl);
-    if (res.method === 'filesystem' && res.location) {
-      onToast(t.savedToFolderToast.replace('{path}', res.location));
-    } else if (res.method === 'downloaded') {
-      onToast(t.downloadStartedToast.replace('{name}', sanitizeFilename(fileName)));
-    } else if (res.method === 'failed') {
-      onToast(t.saveFailedToast);
-    }
+    const msg = formatSaveResultToast(res, t, fileName);
+    if (msg) onToast(msg);
   };
 
   const handleSendToConverter = () => {

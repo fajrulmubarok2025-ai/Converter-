@@ -41,6 +41,7 @@ import {useTheme} from './hooks/useTheme';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
 import {mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
 import {
+  formatSaveResultToast,
   getNotificationStatus,
   getNotificationStatusAsync,
   playCompletionChime,
@@ -769,15 +770,11 @@ export default function App() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
     const dateTag = new Date().toISOString().slice(0, 10);
     const activeT = translations[langRef.current];
-    saveFileToDevice(blob, `klipfoto-backup-${dateTag}.json`)
+    const backupName = `klipfoto-backup-${dateTag}.json`;
+    saveFileToDevice(blob, backupName)
       .then((res) => {
-        if (res.method === 'filesystem' && res.location) {
-          showToast(activeT.savedToFolderToast.replace('{path}', res.location));
-        } else if (res.method === 'failed') {
-          showToast(activeT.saveFailedToast);
-        } else {
-          showToast(activeT.backupExportedToast);
-        }
+        const msg = formatSaveResultToast(res, activeT, backupName, activeT.backupExportedToast);
+        if (msg) showToast(msg);
       })
       .catch(() => {
         showToast(activeT.saveFailedToast);
@@ -889,7 +886,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col cinema-backdrop text-[#1E1610] dark:text-[#F6F0E4] transition-colors duration-300">
       {/* Top Bar Contract: Zone 1 Brand — Zone 2 Nav links — Zone 3 Family Photo + Settings */}
-      <header className="sticky top-0 z-30 bg-[#FFFDF9]/86 dark:bg-[#080C15]/86 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 pt-safe bg-[#FFFDF9]/86 dark:bg-[#080C15]/86 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Brand mark + Playfair Display wordmark */}
           <button
@@ -1134,11 +1131,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Transient Toast */}
+      {/* Transient Toast (tap to dismiss) */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-2xl bg-[#1F1710]/95 dark:bg-[#F7F1E4]/95 backdrop-blur-md text-[#FAF3E6] dark:text-[#1A130B] border border-[#C99646]/35 px-4 py-3 text-sm font-medium shadow-2xl animate-toast-in">
+        <button
+          type="button"
+          onClick={() => setToast(null)}
+          className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm text-left rounded-2xl bg-[#1F1710]/95 dark:bg-[#F7F1E4]/95 backdrop-blur-md text-[#FAF3E6] dark:text-[#1A130B] border border-[#C99646]/35 px-4 py-2.5 text-xs sm:text-sm font-medium shadow-2xl animate-toast-in cursor-pointer"
+        >
           {toast}
-        </div>
+        </button>
       )}
 
       {/* Settings Modal */}

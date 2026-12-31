@@ -110,12 +110,80 @@ function getCapacitorObject(): {
   ).Capacitor;
 }
 
+interface KlipFotoNativeBridge {
+  isAvailable?: () => boolean;
+  beginSave?: (filename: string, mimeType: string) => string;
+  beginCacheSave?: (filename: string, mimeType: string) => string;
+  writeChunk?: (id: string, base64Chunk: string) => string;
+  finishSave?: (id: string) => string;
+  cancelSave?: (id: string) => void;
+  shareUri?: (uri: string, mimeType: string, title: string, text: string) => boolean;
+  openUrl?: (url: string) => boolean;
+}
+
+function getKlipFotoNative(): KlipFotoNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as {KlipFotoNative?: KlipFotoNativeBridge}).KlipFotoNative;
+  if (
+    !bridge ||
+    typeof bridge.beginSave !== 'function' ||
+    typeof bridge.writeChunk !== 'function' ||
+    typeof bridge.finishSave !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    if (typeof bridge.isAvailable === 'function' && !bridge.isAvailable()) return null;
+  } catch {
+    return null;
+  }
+  return bridge;
+}
+
 export function isNativeCapacitor(): boolean {
   try {
-    return Boolean(getCapacitorObject()?.isNativePlatform?.());
+    return Boolean(getCapacitorObject()?.isNativePlatform?.() || getKlipFotoNative());
   } catch {
     return false;
   }
+}
+
+export function hasNativeFileSaver(): boolean {
+  return Boolean(getKlipFotoNative() || getNativeFilesystem());
+}
+
+export function hasMediaStoreBridge(): boolean {
+  return Boolean(getKlipFotoNative());
+}
+
+function inferMimeType(blob: Blob, filename: string): string {
+  const raw = (blob.type || '').split(';')[0].trim().toLowerCase();
+  if (raw && raw !== 'application/octet-stream' && raw !== 'binary/octet-stream') {
+    return raw;
+  }
+  const lower = filename.toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  const ext = dot >= 0 && dot < lower.length - 1 ? lower.slice(dot + 1) : '';
+  const map: Record<string, string> = {
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    webm: 'video/webm',
+    mkv: 'video/x-matroska',
+    mov: 'video/quicktime',
+    avi: 'video/x-msvideo',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    json: 'application/json',
+    srt: 'text/plain',
+  };
+  return map[ext] || raw || 'application/octet-stream';
 }
 
 function getNativeLocalNotifications(): NativeLocalNotificationsPlugin | null {
@@ -149,6 +217,73 @@ function arrayBufferToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...slice);
   }
   return btoa(binary);
+}
+
+/**
+ * Streams a Blob directly to Android's native MediaStore (Movies/KlipFoto, Pictures/KlipFoto,
+ * Music/KlipFoto, or Download/KlipFoto) in 510 KB chunks so large videos appear immediately in
+ * Gallery & File Manager with zero OOM crashes.
+ */
+async function writeBlobToKlipFotoNative(
+  bridge: KlipFotoNativeBridge,
+  blob: Blob,
+  safeName: string,
+  isCache: boolean,
+): Promise<{location: string; uri: string; mimeType: string} | null> {
+  const mimeType = inferMimeType(blob, safeName);
+  const beginFn = isCache && typeof bridge.beginCacheSave === 'function'
+    ? bridge.beginCacheSave.bind(bridge)
+    : bridge.beginSave!.bind(bridge);
+
+  const beginRaw = beginFn(safeName, mimeType);
+  let beginParsed: {id?: string; location?: string; error?: string} = {};
+  try {
+    beginParsed = JSON.parse(beginRaw);
+  } catch {
+    return null;
+  }
+  if (!beginParsed.id || beginParsed.error) {
+    return null;
+  }
+
+  const sessionId = beginParsed.id;
+  const chunkSize = 510 * 1024; // 522,240 bytes (divisible by 3 for clean base64)
+  try {
+    let offset = 0;
+    while (offset < blob.size) {
+      const slice = blob.slice(offset, Math.min(offset + chunkSize, blob.size));
+      const buf = new Uint8Array(await slice.arrayBuffer());
+      const res = bridge.writeChunk!(sessionId, arrayBufferToBase64(buf));
+      if (res !== 'ok') {
+        bridge.cancelSave?.(sessionId);
+        return null;
+      }
+      offset += chunkSize;
+    }
+
+    const finishRaw = bridge.finishSave!(sessionId);
+    const finishParsed = JSON.parse(finishRaw) as {
+      ok?: boolean;
+      location?: string;
+      uri?: string;
+      error?: string;
+    };
+    if (!finishParsed.ok) {
+      return null;
+    }
+    return {
+      location: finishParsed.location || beginParsed.location || safeName,
+      uri: finishParsed.uri || '',
+      mimeType,
+    };
+  } catch {
+    try {
+      bridge.cancelSave?.(sessionId);
+    } catch {
+      // ignore cancel error
+    }
+    return null;
+  }
 }
 
 /**
@@ -249,8 +384,8 @@ export function downloadBlob(blob: Blob, filename: string, existingUrl?: string)
 }
 
 /**
- * Triggers a direct GET download using the OS browser / DownloadManager
- * (bypasses JS RAM buffering and works reliably on Android Chrome & Samsung Internet).
+ * Triggers a direct GET download using the OS browser / Android DownloadManager
+ * (bypasses JS RAM buffering and works reliably on Android APK, Chrome, & Samsung Internet).
  */
 export function triggerDirectUrlDownload(url: string, filename?: string): boolean {
   if (!url || !/^https?:\/\//i.test(url)) return false;
@@ -267,8 +402,9 @@ export function triggerDirectUrlDownload(url: string, filename?: string): boolea
 
 /**
  * Shares or saves a file via the OS native share sheet:
- * 1) Inside Capacitor Android APK, writes temp file to Cache and launches native Share plugin.
- * 2) On mobile web browsers, uses Web Share Level 2 navigator.share({files}).
+ * 1) Inside KlipFoto APK with native MediaStore bridge, writes temp cache file and opens Android ACTION_SEND chooser.
+ * 2) Inside Capacitor Android APK with Share plugin, writes temp file to Cache and launches native Share plugin.
+ * 3) On mobile web browsers, uses Web Share Level 2 navigator.share({files}).
  */
 export async function shareFileNative(
   blob: Blob,
@@ -278,6 +414,15 @@ export async function shareFileNative(
 ): Promise<'shared' | 'unsupported' | 'aborted'> {
   if (!blob || blob.size === 0) return 'unsupported';
   const safeName = sanitizeFilename(filename);
+
+  const nativeBridge = getKlipFotoNative();
+  if (nativeBridge && typeof nativeBridge.shareUri === 'function') {
+    const saved = await writeBlobToKlipFotoNative(nativeBridge, blob, safeName, true);
+    if (saved?.uri) {
+      const ok = nativeBridge.shareUri(saved.uri, saved.mimeType, title || safeName, text || '');
+      if (ok) return 'shared';
+    }
+  }
 
   const nativeFs = getNativeFilesystem();
   const nativeShare = getNativeShare();
@@ -303,7 +448,7 @@ export async function shareFileNative(
     }
   }
 
-  const file = new File([blob], safeName, {type: blob.type || 'application/octet-stream'});
+  const file = new File([blob], safeName, {type: inferMimeType(blob, safeName)});
 
   if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
     try {
@@ -325,15 +470,26 @@ export async function shareFileNative(
 }
 
 export interface SaveFileResult {
-  method: 'filesystem' | 'shared' | 'downloaded' | 'aborted' | 'failed';
+  method:
+    | 'mediastore'
+    | 'filesystem'
+    | 'shared'
+    | 'downloaded'
+    | 'aborted'
+    | 'native_needs_update'
+    | 'failed';
   location?: string;
+  uri?: string;
 }
 
 /**
  * Reliable multi-platform file saver for Android APK, mobile browsers, and desktop:
- * - On Capacitor Android APK: saves directly to Documents/KlipFoto/<file> using chunked writes
- *   (falls back to Cache + native Share sheet if Documents write is restricted).
- * - On web/PWA: triggers a clean file download (returns 'downloaded').
+ * 1) KlipFoto Android MediaStore Bridge: writes directly to Movies/KlipFoto, Pictures/KlipFoto,
+ *    Music/KlipFoto, or Download/KlipFoto so files appear immediately in Gallery & File Manager.
+ * 2) Capacitor Filesystem fallback: writes to Documents/KlipFoto/<file>.
+ * 3) If inside an older APK without native file plugins: tries Share sheet, else returns
+ *    'native_needs_update' instead of falsely claiming a browser download succeeded.
+ * 4) On web/PWA: triggers a clean browser download (returns 'downloaded').
  */
 export async function saveFileToDevice(
   blob: Blob,
@@ -342,6 +498,14 @@ export async function saveFileToDevice(
 ): Promise<SaveFileResult> {
   if (!blob || blob.size === 0) return {method: 'failed'};
   const safeName = sanitizeFilename(filename);
+
+  const nativeBridge = getKlipFotoNative();
+  if (nativeBridge) {
+    const saved = await writeBlobToKlipFotoNative(nativeBridge, blob, safeName, false);
+    if (saved) {
+      return {method: 'mediastore', location: saved.location, uri: saved.uri};
+    }
+  }
 
   const nativeFs = getNativeFilesystem();
   if (nativeFs) {
@@ -365,6 +529,7 @@ export async function saveFileToDevice(
     if (shared === 'shared' || shared === 'aborted') {
       return {method: shared};
     }
+    return {method: 'native_needs_update'};
   }
 
   const ok = downloadBlob(blob, safeName, existingUrl);
@@ -372,7 +537,37 @@ export async function saveFileToDevice(
 }
 
 /**
- * Saves edited photo/media to device folder (APK), Gallery/Share sheet (mobile), or Downloads (web).
+ * Formats a truthful user-facing toast message for a SaveFileResult.
+ * Returns null when the action was cancelled or already handled via the native share sheet.
+ */
+export function formatSaveResultToast(
+  res: SaveFileResult,
+  t: {
+    savedToFolderToast: string;
+    downloadStartedToast: string;
+    saveFailedToast: string;
+    nativeNeedsUpdateToast: string;
+  },
+  fallbackName: string,
+  customDownloadedMsg?: string,
+): string | null {
+  if ((res.method === 'mediastore' || res.method === 'filesystem') && res.location) {
+    return t.savedToFolderToast.replace('{path}', res.location);
+  }
+  if (res.method === 'native_needs_update') {
+    return t.nativeNeedsUpdateToast;
+  }
+  if (res.method === 'failed') {
+    return t.saveFailedToast;
+  }
+  if (res.method === 'downloaded') {
+    return customDownloadedMsg || t.downloadStartedToast.replace('{name}', sanitizeFilename(fallbackName));
+  }
+  return null;
+}
+
+/**
+ * Saves edited photo/media to Android Gallery (MediaStore), mobile share sheet, or browser Downloads.
  */
 export async function saveToGalleryOrDownload(
   blob: Blob,
@@ -415,6 +610,10 @@ export async function shareToWhatsApp(
 
   await saveFileToDevice(blob, safeName);
   const waUrl = `https://wa.me/?text=${encodeURIComponent(captionText)}`;
+  const nativeBridge = getKlipFotoNative();
+  if (nativeBridge?.openUrl?.(waUrl)) {
+    return 'link';
+  }
   const a = document.createElement('a');
   a.href = waUrl;
   a.target = '_blank';

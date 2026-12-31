@@ -558,6 +558,10 @@ const id = {
   smartPhotoAppliedToast: 'Peningkatan otomatis diterapkan (bisa di-Undo).',
   smartPhotoExportToast: 'Pengaturan ekspor hemat ukuran diterapkan.',
   smartDismiss: 'Tutup saran',
+  nativeNeedsUpdateToast: 'APK ini versi lama dan belum bisa simpan langsung ke Galeri. Perbarui APK lewat tab Update.',
+  nativeUpdateBannerTitle: 'Perbarui APK agar simpan file langsung ke Galeri',
+  nativeUpdateBannerDesc: 'Versi APK yang terpasang belum memiliki fitur simpan otomatis ke Movies/Pictures/Music. Pasang APK terbaru lewat tab Update.',
+  nativeUpdateBannerBtn: 'Buka Tab Update',
 };
 
 const en: typeof id = {
@@ -1092,6 +1096,10 @@ const en: typeof id = {
   smartPhotoAppliedToast: 'Auto enhance applied (you can Undo anytime).',
   smartPhotoExportToast: 'Optimized export settings applied.',
   smartDismiss: 'Dismiss',
+  nativeNeedsUpdateToast: 'This APK build cannot save directly to Gallery yet. Install the latest APK from the Updates tab.',
+  nativeUpdateBannerTitle: 'Update APK to save directly to Gallery',
+  nativeUpdateBannerDesc: 'Your installed APK lacks the native MediaStore saver. Install the latest APK from the Updates tab so files appear in Movies/Pictures/Music.',
+  nativeUpdateBannerBtn: 'Open Updates',
 };
 
 const ms: typeof id = {
@@ -1385,6 +1393,10 @@ const ms: typeof id = {
   smartPhotoAppliedToast: 'Penambahbaikan automatik diterapkan (boleh Undo).',
   smartPhotoExportToast: 'Tetapan eksport jimat saiz diterapkan.',
   smartDismiss: 'Tutup',
+  nativeNeedsUpdateToast: 'APK versi lama ini belum boleh simpan terus ke Galeri. Kemaskini APK melalui tab Kemaskini.',
+  nativeUpdateBannerTitle: 'Kemaskini APK untuk simpan terus ke Galeri',
+  nativeUpdateBannerDesc: 'APK semasa belum mempunyai simpanan automatik MediaStore. Pasang APK terkini melalui tab Kemaskini.',
+  nativeUpdateBannerBtn: 'Buka Kemaskini',
 };
 
 const es: typeof id = {
@@ -1678,6 +1690,10 @@ const es: typeof id = {
   smartPhotoAppliedToast: 'Mejora automática aplicada (puedes Deshacer).',
   smartPhotoExportToast: 'Ajustes de exportación optimizados.',
   smartDismiss: 'Ocultar',
+  nativeNeedsUpdateToast: 'Esta versión del APK no puede guardar directo en la Galería. Actualízalo en la pestaña APK.',
+  nativeUpdateBannerTitle: 'Actualiza el APK para guardar en Galería',
+  nativeUpdateBannerDesc: 'El APK instalado aún no incluye el guardado nativo MediaStore. Instala el último APK desde la pestaña APK.',
+  nativeUpdateBannerBtn: 'Ir a APK',
 };
 
 export type TranslationKeys = typeof id;
