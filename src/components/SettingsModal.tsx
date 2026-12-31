@@ -1,8 +1,9 @@
-import React, {useRef} from 'react';
-import {Bell, Download, Globe, Monitor, Moon, Sun, Upload, X} from 'lucide-react';
+import React, {useEffect, useRef, useState} from 'react';
+import {Bell, Download, Globe, KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun, Upload, X} from 'lucide-react';
 import type {LanguageCode, ThemePreference} from '../types';
 import {LANGUAGE_OPTIONS, type TranslationKeys} from '../i18n';
 import type {NotificationStatus} from '../utils/mediaUtils';
+import {clearHistoryPin, setHistoryPin, verifyHistoryPin} from '../utils/pinLock';
 
 interface SettingsModalProps {
   open: boolean;
@@ -16,6 +17,9 @@ interface SettingsModalProps {
   onEnableNotifications: () => Promise<void>;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  pinConfigured?: boolean;
+  onPinChanged?: (enabled: boolean) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -30,9 +34,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onEnableNotifications,
   onExportBackup,
   onImportBackup,
+  pinConfigured = false,
+  onPinChanged,
+  onToast,
 }) => {
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const [pinMode, setPinMode] = useState<'idle' | 'set' | 'change' | 'remove'>('idle');
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setPinMode('idle');
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmPin('');
+      setPinError('');
+    }
+  }, [open]);
+
   if (!open) return null;
+
+  const sanitizePin = (val: string) => val.replace(/\D/g, '').slice(0, 4);
+
+  const resetPinForm = () => {
+    setPinMode('idle');
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setPinError('');
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pinBusy) return;
+    setPinError('');
+    setPinBusy(true);
+    try {
+      if (pinMode === 'change' || pinMode === 'remove') {
+        const ok = await verifyHistoryPin(currentPin);
+        if (!ok) {
+          setPinError(t.pinWrong);
+          return;
+        }
+      }
+      if (pinMode === 'remove') {
+        clearHistoryPin();
+        onPinChanged?.(false);
+        onToast?.(t.pinRemovedToast);
+        resetPinForm();
+        return;
+      }
+      if (!/^\d{4}$/.test(newPin)) {
+        setPinError(t.pinEnterNew);
+        return;
+      }
+      if (newPin !== confirmPin) {
+        setPinError(t.pinMismatch);
+        return;
+      }
+      const saved = await setHistoryPin(newPin);
+      if (saved) {
+        onPinChanged?.(true);
+        onToast?.(t.pinSavedToast);
+        resetPinForm();
+      }
+    } finally {
+      setPinBusy(false);
+    }
+  };
 
   const themeOptions: {value: ThemePreference; label: string; icon: React.ComponentType<{className?: string}>}[] = [
     {value: 'auto', label: t.themeAuto, icon: Monitor},
@@ -46,7 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9]/98 dark:bg-[#101522]/98 border border-[#8A6028]/20 dark:border-[#DFB365]/20 p-6 space-y-6 shadow-2xl animate-modal-in"
+        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#FFFDF9]/98 dark:bg-[#101522]/98 border border-[#8A6028]/20 dark:border-[#DFB365]/20 p-6 space-y-6 shadow-2xl animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -195,6 +268,138 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>{t.backupImportBtn}</span>
             </button>
           </div>
+        </div>
+
+        {/* Local History PIN Lock */}
+        <div className="space-y-2.5 pt-3 border-t border-[#8A6028]/12 dark:border-white/[0.08]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-[#1E1610] dark:text-[#FAF4E8] flex items-center gap-1.5">
+                {pinConfigured ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <Lock className="w-4 h-4 text-[#9A6B25] dark:text-[#E5BC70] shrink-0" />
+                )}
+                <span>{t.pinLockTitle}</span>
+              </div>
+              <p className="text-xs text-[#685847] dark:text-[#A89F8F] mt-0.5">
+                {t.pinLockDesc}
+              </p>
+            </div>
+            <span
+              className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-lg ${
+                pinConfigured
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-[#EFE8DB] dark:bg-white/[0.06] text-[#685847] dark:text-[#A89F8F]'
+              }`}
+            >
+              {pinConfigured ? t.pinLockEnabled : t.pinLockDisabled}
+            </span>
+          </div>
+
+          {pinMode === 'idle' ? (
+            <div className="flex items-center gap-2">
+              {!pinConfigured ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinError('');
+                    setPinMode('set');
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 flex-1 min-h-[42px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6]/70 dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{t.pinSetBtn}</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinError('');
+                      setPinMode('change');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 flex-1 min-h-[42px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6]/70 dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{t.pinChangeBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinError('');
+                      setPinMode('remove');
+                    }}
+                    className="inline-flex items-center justify-center flex-1 min-h-[42px] px-3 rounded-xl border border-red-300/60 dark:border-red-500/30 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-500/10 cursor-pointer"
+                  >
+                    {t.pinRemoveBtn}
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleSavePin} className="space-y-2.5 rounded-2xl bg-[#F7F1E5]/70 dark:bg-[#141A29] border border-[#8A6028]/14 dark:border-[#DFB365]/14 p-3.5">
+              {(pinMode === 'change' || pinMode === 'remove') && (
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoComplete="off"
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(sanitizePin(e.target.value))}
+                  placeholder={t.pinEnterCurrent}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0E1320] text-sm font-mono-num tracking-[0.25em] text-[#1E1610] dark:text-[#F6F0E4] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-[#8E5F1E] dark:focus:border-[#DFB365]"
+                />
+              )}
+              {(pinMode === 'set' || pinMode === 'change') && (
+                <>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoComplete="off"
+                    value={newPin}
+                    onChange={(e) => setNewPin(sanitizePin(e.target.value))}
+                    placeholder={t.pinEnterNew}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0E1320] text-sm font-mono-num tracking-[0.25em] text-[#1E1610] dark:text-[#F6F0E4] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-[#8E5F1E] dark:focus:border-[#DFB365]"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoComplete="off"
+                    value={confirmPin}
+                    onChange={(e) => setConfirmPin(sanitizePin(e.target.value))}
+                    placeholder={t.pinConfirmNew}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0E1320] text-sm font-mono-num tracking-[0.25em] text-[#1E1610] dark:text-[#F6F0E4] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs focus:outline-none focus:border-[#8E5F1E] dark:focus:border-[#DFB365]"
+                  />
+                </>
+              )}
+              {pinError && (
+                <p className="text-xs font-medium text-red-600 dark:text-red-400">{pinError}</p>
+              )}
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={resetPinForm}
+                  className="flex-1 min-h-[38px] rounded-xl border border-[#8A6028]/20 dark:border-white/[0.12] text-xs font-semibold text-[#5A4733] dark:text-[#CFC3B0] cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={pinBusy}
+                  className={`flex-1 min-h-[38px] rounded-xl text-xs font-semibold cursor-pointer ${
+                    pinMode === 'remove'
+                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : 'btn-cinema'
+                  }`}
+                >
+                  {pinMode === 'remove' ? t.pinRemoveBtn : t.pinSaveBtn}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         <button

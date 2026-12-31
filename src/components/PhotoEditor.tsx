@@ -1,8 +1,10 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
+  Columns,
   Crop,
   Download,
   Eye,
+  Film,
   FlipHorizontal,
   FlipVertical,
   Image as ImageIcon,
@@ -15,9 +17,12 @@ import {
   Redo2,
   RotateCcw,
   RotateCw,
+  ShieldCheck,
   ShieldOff,
   Sliders,
   Smile,
+  SplitSquareHorizontal,
+  Sticker,
   Trash2,
   Type,
   Undo2,
@@ -57,6 +62,9 @@ import {
 } from '../utils/mediaUtils';
 import {BatchPhotoModal} from './BatchPhotoModal';
 import {CollageModal} from './CollageModal';
+import {SlideshowModal} from './SlideshowModal';
+import {StickerMakerModal} from './StickerMakerModal';
+import {CarouselModal} from './CarouselModal';
 import {
   analyzePhotoRecommendations,
   type PhotoAnalysisResult,
@@ -116,10 +124,21 @@ const ASPECT_RATIOS: {id: string; label: string; ratio: number | null}[] = [
   {id: '16:9', label: '16:9', ratio: 16 / 9},
   {id: '9:16', label: '9:16', ratio: 9 / 16},
   {id: '4:3', label: '4:3', ratio: 4 / 3},
+  {id: '2:3', label: 'Pas 2×3', ratio: 2 / 3},
+  {id: '3:4', label: 'Pas 3×4', ratio: 3 / 4},
+  {id: '4:6', label: 'Pas 4×6', ratio: 4 / 6},
 ];
 
 type ExportResId = 'original' | '4k' | 'fhd' | 'hd' | 'social' | 'compact';
-type TargetSizeId = 'auto' | '500k' | '1m' | '2m';
+type TargetSizeId = 'auto' | '200k' | '500k' | '1m' | '2m';
+
+function getTargetBytes(sz: TargetSizeId): number | null {
+  if (sz === '200k') return 200 * 1024;
+  if (sz === '500k') return 500 * 1024;
+  if (sz === '1m') return 1024 * 1024;
+  if (sz === '2m') return 2 * 1024 * 1024;
+  return null;
+}
 
 export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   t,
@@ -135,11 +154,13 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const origCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
 
   const [photoSrc, setPhotoSrc] = useState<string | null>(null);
   const [photoName, setPhotoName] = useState<string>('foto-edit.jpg');
+  const [activePhotoFile, setActivePhotoFile] = useState<File | null>(null);
   const [photoNaturalSize, setPhotoNaturalSize] = useState<{w: number; h: number}>({w: 0, h: 0});
   const [originalFileSize, setOriginalFileSize] = useState<number>(0);
 
@@ -152,6 +173,9 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
   const [compareOriginal, setCompareOriginal] = useState(false);
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [splitPos, setSplitPos] = useState(50);
+  const [stripMeta, setStripMeta] = useState(true);
   const [newText, setNewText] = useState('');
   const [exportRes, setExportRes] = useState<ExportResId>('original');
   const [exportFormat, setExportFormat] = useState<'image/jpeg' | 'image/png' | 'image/webp'>('image/jpeg');
@@ -160,6 +184,9 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [collageOpen, setCollageOpen] = useState(false);
+  const [slideshowOpen, setSlideshowOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [carouselOpen, setCarouselOpen] = useState(false);
   const [photoAnalysis, setPhotoAnalysis] = useState<PhotoAnalysisResult | null>(null);
   const [photoRecsDismissed, setPhotoRecsDismissed] = useState(false);
   const [wmRenderTick, setWmRenderTick] = useState(0);
@@ -167,6 +194,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const lastIncomingTokenRef = useRef<number | null>(null);
   const lastBatchTokenRef = useRef<number | null>(null);
   const lastCollageTokenRef = useRef<number | null>(null);
+  const splitDragRef = useRef(false);
 
   // Drag state for layers, blur regions, or crop box
   const dragRef = useRef<{
@@ -304,6 +332,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const handleFileChange = (fileList: FileList | null) => {
     const file = fileList?.[0];
     if (!file || !file.type.startsWith('image/')) return;
+    setActivePhotoFile(file);
     const url = URL.createObjectURL(file);
     loadPhotoUrl(url, file.name, file.size);
   };
@@ -311,6 +340,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   useEffect(() => {
     if (!incomingFile || lastIncomingTokenRef.current === incomingFile.token) return;
     lastIncomingTokenRef.current = incomingFile.token;
+    setActivePhotoFile(incomingFile.file);
     const url = URL.createObjectURL(incomingFile.file);
     loadPhotoUrl(url, incomingFile.file.name, incomingFile.file.size);
     onConsumeIncomingFile?.();
@@ -321,9 +351,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
     try {
       const res = await fetch(sample.url);
       const blob = await res.blob();
+      setActivePhotoFile(new File([blob], sample.fileName, {type: blob.type || 'image/jpeg'}));
       const objUrl = URL.createObjectURL(blob);
       loadPhotoUrl(objUrl, sample.fileName, blob.size);
     } catch {
+      setActivePhotoFile(null);
       loadPhotoUrl(sample.url, sample.fileName, 450_000);
     }
   };
@@ -369,11 +401,19 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         skipLayers: activeTool === 'crop',
         selectedLayerId: activeTool === 'text' || activeTool === 'sticker' ? selectedLayerId : null,
         selectedBlurId: activeTool === 'sensor' ? selectedBlurId : null,
-        compareOriginal,
+        compareOriginal: compareOriginal && !splitCompare,
       });
+      if (splitCompare && activeTool !== 'crop' && origCanvasRef.current) {
+        renderPhotoToCanvas(img, present, origCanvasRef.current, {
+          maxEdge: 1400,
+          skipCrop: false,
+          skipLayers: true,
+          compareOriginal: true,
+        });
+      }
     });
     return () => cancelAnimationFrame(rafId);
-  }, [photoSrc, present, activeTool, selectedLayerId, selectedBlurId, compareOriginal, wmRenderTick]);
+  }, [photoSrc, present, activeTool, selectedLayerId, selectedBlurId, compareOriginal, splitCompare, wmRenderTick]);
 
   // Apply crop aspect preset
   const applyAspectPreset = (presetId: string, ratio: number | null) => {
@@ -702,18 +742,14 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
     }
   };
 
-  const renderExportBlob = async (): Promise<{blob: Blob; fileName: string; dims: string}> => {
+  const renderExportBlob = async (
+    overrideTargetBytes?: number | null,
+  ): Promise<{blob: Blob; fileName: string; dims: string}> => {
     const img = imageRef.current;
     if (!img) throw new Error('No image loaded');
 
     const targetBytes =
-      targetSize === '500k'
-        ? 500 * 1024
-        : targetSize === '1m'
-          ? 1024 * 1024
-          : targetSize === '2m'
-            ? 2 * 1024 * 1024
-            : null;
+      overrideTargetBytes !== undefined ? overrideTargetBytes : getTargetBytes(targetSize);
 
     const canvasToBlob = (
       canvas: HTMLCanvasElement,
@@ -798,10 +834,10 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
     };
   };
 
-  const handleSaveGallery = async () => {
+  const handleSaveGallery = async (overrideTargetBytes?: number | null) => {
     setIsExporting(true);
     try {
-      const {blob, fileName, dims} = await renderExportBlob();
+      const {blob, fileName, dims} = await renderExportBlob(overrideTargetBytes);
       const result = await saveToGalleryOrDownload(blob, fileName);
       onRecordHistory(
         {
@@ -824,6 +860,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
     } finally {
       setIsExporting(false);
     }
+  };
+
+  const handleQuickExport200k = () => {
+    setTargetSize('200k');
+    return handleSaveGallery(200 * 1024);
   };
 
   const handleShareWA = async () => {
@@ -969,6 +1010,30 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
               <LayoutGrid className="w-4 h-4" />
               <span>{t.collageBtn}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setSlideshowOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FFFDF9] dark:bg-[#141A29] text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336] transition-colors cursor-pointer"
+            >
+              <Film className="w-4 h-4" />
+              <span>{t.slideshowBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStickerOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FFFDF9] dark:bg-[#141A29] text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336] transition-colors cursor-pointer"
+            >
+              <Sticker className="w-4 h-4" />
+              <span>{t.stickerBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCarouselOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FFFDF9] dark:bg-[#141A29] text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336] transition-colors cursor-pointer"
+            >
+              <Columns className="w-4 h-4" />
+              <span>{t.carouselBtn}</span>
+            </button>
           </div>
 
           {/* Sample photos */}
@@ -1009,15 +1074,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
           exportFormat={exportFormat}
           exportQuality={exportQuality}
           maxEdge={getMaxEdge(exportRes)}
-          targetBytes={
-            targetSize === '500k'
-              ? 500 * 1024
-              : targetSize === '1m'
-                ? 1024 * 1024
-                : targetSize === '2m'
-                  ? 2 * 1024 * 1024
-                  : null
-          }
+          targetBytes={getTargetBytes(targetSize)}
           onRecordHistory={onRecordHistory}
           onToast={onToast}
         />
@@ -1028,119 +1085,192 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
           onRecordHistory={onRecordHistory}
           onToast={onToast}
         />
+        <SlideshowModal
+          open={slideshowOpen}
+          onClose={() => setSlideshowOpen(false)}
+          t={t}
+          onRecordHistory={onRecordHistory}
+          onToast={onToast}
+        />
+        <StickerMakerModal
+          open={stickerOpen}
+          onClose={() => setStickerOpen(false)}
+          t={t}
+          initialImageFile={activePhotoFile}
+          onRecordHistory={onRecordHistory}
+          onToast={onToast}
+        />
+        <CarouselModal
+          open={carouselOpen}
+          onClose={() => setCarouselOpen(false)}
+          t={t}
+          initialImageFile={activePhotoFile}
+          onRecordHistory={onRecordHistory}
+          onToast={onToast}
+        />
       </div>
     );
   }
 
   return (
     <div className="space-y-5">
-      {/* Compact Editor Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="sr-only"
-            onChange={(e) => {
-              handleFileChange(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Upload className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
-            <span>{t.openNewPhoto}</span>
-          </button>
-
-          <div className="flex items-center gap-1 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] p-0.5">
+      {/* Compact Editor Action Bar + Creative Tools Strip */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(e) => {
+                handleFileChange(e.target.files);
+                e.target.value = '';
+              }}
+            />
             <button
               type="button"
-              onClick={handleUndo}
-              disabled={past.length === 0}
-              title={`${t.undo} (Ctrl+Z)`}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Undo2 className="w-4 h-4" />
-              <span className="hidden sm:inline">{t.undo}</span>
+              <Upload className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
+              <span>{t.openNewPhoto}</span>
             </button>
+
+            <div className="flex items-center gap-1 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] p-0.5">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={past.length === 0}
+                title={`${t.undo} (Ctrl+Z)`}
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Undo2 className="w-4 h-4" />
+                <span className="hidden sm:inline">{t.undo}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={future.length === 0}
+                title={`${t.redo} (Ctrl+Y)`}
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Redo2 className="w-4 h-4" />
+                <span className="hidden sm:inline">{t.redo}</span>
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={handleRedo}
-              disabled={future.length === 0}
-              title={`${t.redo} (Ctrl+Y)`}
-              className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#EFE8DB] dark:hover:bg-[#1C2438] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              onPointerDown={() => setCompareOriginal(true)}
+              onPointerUp={() => setCompareOriginal(false)}
+              onPointerLeave={() => setCompareOriginal(false)}
+              title={t.compareHold}
+              aria-label={t.compareHold}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] cursor-pointer whitespace-nowrap select-none"
             >
-              <Redo2 className="w-4 h-4" />
-              <span className="hidden sm:inline">{t.redo}</span>
+              <Eye className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.compareHold}</span>
             </button>
-          </div>
 
-          <button
-            type="button"
-            onPointerDown={() => setCompareOriginal(true)}
-            onPointerUp={() => setCompareOriginal(false)}
-            onPointerLeave={() => setCompareOriginal(false)}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438] cursor-pointer whitespace-nowrap select-none"
-          >
-            <Eye className="w-4 h-4" />
-            <span className="hidden sm:inline">{t.compareHold}</span>
-          </button>
-
-          {past.length > 0 && (
             <button
               type="button"
               onClick={() => {
-                commitState(() => structuredClone(DEFAULT_EDIT_STATE));
-                setSelectedLayerId(null);
-                setSelectedBlurId(null);
+                setSplitCompare((v) => !v);
+                setSplitPos(50);
               }}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#5A4733] dark:text-[#C8BFA9] hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
+              aria-pressed={splitCompare}
+              title={t.splitCompareToggle}
+              aria-label={t.splitCompareToggle}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                splitCompare
+                  ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E] dark:bg-[#DFB365] text-[#FFFDF9] dark:text-[#140F08]'
+                  : 'border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-[#3C2F22] dark:text-[#EAE2D3] hover:bg-[#F3E9D8] dark:hover:bg-[#1C2438]'
+              }`}
             >
-              <span>{t.resetAllEdits}</span>
+              <SplitSquareHorizontal className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.splitCompareToggle}</span>
             </button>
-          )}
 
+            {past.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  commitState(() => structuredClone(DEFAULT_EDIT_STATE));
+                  setSelectedLayerId(null);
+                  setSelectedBlurId(null);
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#131927] text-xs sm:text-sm font-medium text-[#5A4733] dark:text-[#C8BFA9] hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 cursor-pointer whitespace-nowrap"
+              >
+                <span>{t.resetAllEdits}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Quick Export & WhatsApp actions */}
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => handleSaveGallery()}
+              disabled={isExporting}
+              className="btn-cinema flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.saveToGallery}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleShareWA}
+              disabled={isExporting}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>{t.sendWhatsApp}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Single-line Scrollable Creative Tools Strip */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           <button
             type="button"
             onClick={() => setBatchOpen(true)}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FBF4E6] dark:bg-[#192136] text-xs sm:text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6] dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E7D0] dark:hover:bg-[#1E273F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Layers className="w-4 h-4" />
-            <span className="hidden sm:inline">{t.batchPhotoBtn}</span>
+            <Layers className="w-3.5 h-3.5" />
+            <span>{t.batchPhotoBtn}</span>
           </button>
           <button
             type="button"
             onClick={() => setCollageOpen(true)}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FBF4E6] dark:bg-[#192136] text-xs sm:text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6] dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E7D0] dark:hover:bg-[#1E273F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <LayoutGrid className="w-4 h-4" />
-            <span className="hidden sm:inline">{t.collageBtn}</span>
-          </button>
-        </div>
-
-        {/* Quick Export & WhatsApp actions */}
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={handleSaveGallery}
-            disabled={isExporting}
-            className="btn-cinema flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-4 h-4" />
-            <span>{t.saveToGallery}</span>
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{t.collageBtn}</span>
           </button>
           <button
             type="button"
-            onClick={handleShareWA}
-            disabled={isExporting}
-            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            onClick={() => setSlideshowOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6] dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E7D0] dark:hover:bg-[#1E273F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <MessageCircle className="w-4 h-4" />
-            <span>{t.sendWhatsApp}</span>
+            <Film className="w-3.5 h-3.5" />
+            <span>{t.slideshowBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStickerOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6] dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E7D0] dark:hover:bg-[#1E273F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Sticker className="w-3.5 h-3.5" />
+            <span>{t.stickerBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCarouselOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6] dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E7D0] dark:hover:bg-[#1E273F] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Columns className="w-3.5 h-3.5" />
+            <span>{t.carouselBtn}</span>
           </button>
         </div>
       </div>
@@ -1163,6 +1293,52 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                 activeTool === 'text' || activeTool === 'sticker' || activeTool === 'sensor' ? 'cursor-move' : 'cursor-default'
               }`}
             />
+
+            {/* Persistent Before/After Split-View Comparison Overlay */}
+            {splitCompare && activeTool !== 'crop' && (
+              <div
+                className="absolute inset-0 select-none touch-none"
+                onPointerDown={(e) => {
+                  splitDragRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                  setSplitPos(Math.max(4, Math.min(96, pct)));
+                }}
+                onPointerMove={(e) => {
+                  if (!splitDragRef.current) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                  setSplitPos(Math.max(4, Math.min(96, pct)));
+                }}
+                onPointerUp={() => {
+                  splitDragRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  splitDragRef.current = false;
+                }}
+              >
+                <canvas
+                  ref={origCanvasRef}
+                  className="pointer-events-none absolute inset-0 w-full h-full object-contain"
+                  style={{clipPath: `inset(0 ${100 - splitPos}% 0 0)`}}
+                />
+                <span className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-semibold">
+                  {isIndonesian ? 'Sebelum' : 'Before'}
+                </span>
+                <span className="pointer-events-none absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/65 text-[#DFB365] text-[10px] font-semibold">
+                  {isIndonesian ? 'Sesudah' : 'After'}
+                </span>
+                <div
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#DFB365] shadow-[0_0_8px_rgba(0,0,0,0.6)]"
+                  style={{left: `${splitPos}%`}}
+                >
+                  <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-[#DFB365] text-[#140F08] border-2 border-white shadow-lg flex items-center justify-center">
+                    <SplitSquareHorizontal className="w-4 h-4" />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Interactive Crop Frame Overlay */}
             {activeTool === 'crop' && (
@@ -1241,6 +1417,12 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                 <span className="font-sans">{t.sensorDragHint}</span>
               </>
             )}
+            {splitCompare && activeTool !== 'crop' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-sans text-[#8E5F1E] dark:text-[#DFB365]">{t.splitCompareHint}</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1250,7 +1432,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
             <div className="rounded-2xl border border-[#C99646]/30 dark:border-[#DFB365]/25 bg-[#FBF4E6]/90 dark:bg-[#141B2D]/95 p-3.5 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] uppercase tracking-wider">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E]">
                     <Lightbulb className="w-3.5 h-3.5 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
                     <span>{t.smartRecTitle}</span>
                   </div>
@@ -1369,9 +1551,47 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                   ))}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">{t.cropApplyHint}</p>
+
+                {/* Pas Foto Background Color Swatches */}
+                <div className="pt-3 border-t border-[#8A6028]/14 dark:border-[#DFB365]/12 space-y-2">
+                  <div className="text-xs font-semibold text-[#3E3024] dark:text-[#EAE2D3]">
+                    {t.pasFotoBgLabel}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        {id: '', label: t.pasFotoBgNone, swatch: 'linear-gradient(135deg,#e5e7eb,#9ca3af)'},
+                        {id: '#C62828', label: t.pasFotoBgRed, swatch: '#C62828'},
+                        {id: '#1565C0', label: t.pasFotoBgBlue, swatch: '#1565C0'},
+                        {id: '#FFFFFF', label: t.pasFotoBgWhite, swatch: '#FFFFFF'},
+                      ] as const
+                    ).map((bg) => {
+                      const active = (present.pasFotoBg || '') === bg.id;
+                      return (
+                        <button
+                          key={bg.label}
+                          type="button"
+                          onClick={() => commitState((prev) => ({...prev, pasFotoBg: bg.id}))}
+                          className={`flex flex-col items-center gap-1 py-2 px-1 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            active
+                              ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#FBF4E6] dark:bg-[#1C2336] text-[#8E5F1E] dark:text-[#DFB365]'
+                              : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#4A3B2C] dark:text-[#D5C9B6]'
+                          }`}
+                        >
+                          <span
+                            className="w-5 h-5 rounded-full border border-black/15"
+                            style={{background: bg.swatch}}
+                          />
+                          <span>{bg.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => commitState((prev) => ({...prev, aspectPreset: 'free', crop: {x: 0, y: 0, w: 1, h: 1}}))}
+                  onClick={() => commitState((prev) => ({...prev, aspectPreset: 'free', pasFotoBg: '', crop: {x: 0, y: 0, w: 1, h: 1}}))}
                   className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   {t.resetCrop}
@@ -2329,10 +2549,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                   <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {t.exportTargetSize}
                   </div>
-                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                  <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                     {(
                       [
                         {id: 'auto', label: t.targetAuto},
+                        {id: '200k', label: t.target200k},
                         {id: '500k', label: t.target500k},
                         {id: '1m', label: t.target1m},
                         {id: '2m', label: t.target2m},
@@ -2342,7 +2563,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                         key={sz.id}
                         type="button"
                         onClick={() => setTargetSize(sz.id)}
-                        className={`min-h-[36px] rounded-lg text-[11px] font-semibold font-mono-num cursor-pointer ${
+                        className={`min-h-[36px] rounded-lg text-[10px] sm:text-[11px] font-semibold font-mono-num cursor-pointer ${
                           targetSize === sz.id
                             ? 'bg-white dark:bg-[#131822] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
                             : 'text-slate-500 dark:text-slate-400'
@@ -2416,15 +2637,57 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                   </div>
                 </div>
 
+                {/* Privacy EXIF/GPS Metadata Strip Toggle */}
+                <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/16 bg-[#FBF4E6]/65 dark:bg-[#141A29] p-3 flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-semibold text-[#1E1610] dark:text-[#F6F0E4] flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{t.stripMetaLabel}</span>
+                    </div>
+                    <p className="text-[11px] text-[#685847] dark:text-[#A89F8F]">
+                      {t.stripMetaHint}
+                    </p>
+                    {stripMeta && (
+                      <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        ✓ {t.stripMetaBadge}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={stripMeta}
+                    onClick={() => setStripMeta((v) => !v)}
+                    className={`relative w-10 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                      stripMeta ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        stripMeta ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2.5">
                   <button
                     type="button"
                     disabled={isExporting}
-                    onClick={handleSaveGallery}
+                    onClick={() => handleSaveGallery()}
                     className="btn-cinema w-full min-h-[46px] rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>{t.saveToGallery}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={handleQuickExport200k}
+                    className="w-full min-h-[42px] rounded-xl border border-[#8A6028]/25 dark:border-[#DFB365]/25 bg-[#FBF4E6] dark:bg-[#192136] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#222C46] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.pasFotoQuickBtn}</span>
                   </button>
                   <button
                     type="button"
@@ -2451,15 +2714,7 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         exportFormat={exportFormat}
         exportQuality={exportQuality}
         maxEdge={getMaxEdge(exportRes)}
-        targetBytes={
-          targetSize === '500k'
-            ? 500 * 1024
-            : targetSize === '1m'
-              ? 1024 * 1024
-              : targetSize === '2m'
-                ? 2 * 1024 * 1024
-                : null
-        }
+        targetBytes={getTargetBytes(targetSize)}
         onRecordHistory={onRecordHistory}
         onToast={onToast}
       />
@@ -2467,6 +2722,29 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
         open={collageOpen}
         onClose={() => setCollageOpen(false)}
         t={t}
+        onRecordHistory={onRecordHistory}
+        onToast={onToast}
+      />
+      <SlideshowModal
+        open={slideshowOpen}
+        onClose={() => setSlideshowOpen(false)}
+        t={t}
+        onRecordHistory={onRecordHistory}
+        onToast={onToast}
+      />
+      <StickerMakerModal
+        open={stickerOpen}
+        onClose={() => setStickerOpen(false)}
+        t={t}
+        initialImageFile={activePhotoFile}
+        onRecordHistory={onRecordHistory}
+        onToast={onToast}
+      />
+      <CarouselModal
+        open={carouselOpen}
+        onClose={() => setCarouselOpen(false)}
+        t={t}
+        initialImageFile={activePhotoFile}
         onRecordHistory={onRecordHistory}
         onToast={onToast}
       />

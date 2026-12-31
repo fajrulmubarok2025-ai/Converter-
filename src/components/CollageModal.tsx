@@ -644,7 +644,7 @@ export const CollageModal: React.FC<CollageModalProps> = ({
                   max={40}
                   value={gap}
                   onChange={(e) => setGap(Number(e.target.value))}
-                  className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  className="studio-slider w-full"
                 />
               </div>
               <div>
@@ -658,7 +658,7 @@ export const CollageModal: React.FC<CollageModalProps> = ({
                   max={40}
                   value={radius}
                   onChange={(e) => setRadius(Number(e.target.value))}
-                  className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  className="studio-slider w-full"
                 />
               </div>
             </div>

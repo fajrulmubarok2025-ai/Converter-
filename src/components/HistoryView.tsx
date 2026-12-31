@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
+  Delete,
   Download,
   Eye,
   EyeOff,
@@ -8,6 +9,7 @@ import {
   FileVideo,
   HardDrive,
   Image as ImageIcon,
+  Lock,
   MessageCircle,
   Music2,
   Pause,
@@ -39,10 +41,13 @@ import {
   getHistoryStorageStats,
 } from '../utils/historyStore';
 
+import {verifyHistoryPin} from '../utils/pinLock';
+
 interface HistoryViewProps {
   t: TranslationKeys;
   lang: LanguageCode;
   records: HistoryRecord[];
+  pinConfigured?: boolean;
   focusAudioToken?: number | null;
   onConsumeFocusAudio?: () => void;
   onClearAll: () => void;
@@ -57,6 +62,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   t,
   lang,
   records,
+  pinConfigured = false,
   focusAudioToken,
   onConsumeFocusAudio,
   onClearAll,
@@ -64,6 +70,40 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onNavigate,
   onToast,
 }) => {
+  const [unlocked, setUnlocked] = useState(!pinConfigured);
+  const [pinDigits, setPinDigits] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinChecking, setPinChecking] = useState(false);
+  const prevPinCfgRef = useRef(pinConfigured);
+
+  useEffect(() => {
+    if (prevPinCfgRef.current !== pinConfigured) {
+      prevPinCfgRef.current = pinConfigured;
+      setUnlocked(!pinConfigured);
+      setPinDigits('');
+      setPinError('');
+    }
+  }, [pinConfigured]);
+
+  const handlePinKey = async (digit: string) => {
+    if (pinChecking || pinDigits.length >= 4) return;
+    const next = pinDigits + digit;
+    setPinDigits(next);
+    setPinError('');
+    if (next.length === 4) {
+      setPinChecking(true);
+      const ok = await verifyHistoryPin(next);
+      setPinChecking(false);
+      if (ok) {
+        setUnlocked(true);
+        setPinDigits('');
+      } else {
+        setPinError(t.pinWrong);
+        setTimeout(() => setPinDigits(''), 320);
+      }
+    }
+  };
+
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [storageStats, setStorageStats] = useState<{count: number; totalBytes: number}>({
@@ -316,6 +356,91 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     {id: 'photo', label: t.historyKindPhoto, count: counts.photo},
   ];
 
+  if (pinConfigured && !unlocked) {
+    return (
+      <div className="max-w-sm mx-auto py-8 sm:py-12">
+        <div className="cinema-card rounded-3xl p-6 sm:p-8 text-center space-y-6">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-[#8E5F1E]/14 dark:bg-[#DFB365]/16 text-[#8E5F1E] dark:text-[#DFB365] flex items-center justify-center ring-1 ring-[#C99646]/25">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="font-display text-2xl font-bold text-[#1E1610] dark:text-[#F6F0E4]">
+              {t.pinLockedTitle}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#685847] dark:text-[#A89F8F]">
+              {t.pinLockedSubtitle}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center gap-3.5 py-1">
+            {[0, 1, 2, 3].map((i) => {
+              const filled = i < pinDigits.length;
+              return (
+                <div
+                  key={i}
+                  className={`w-3.5 h-3.5 rounded-full transition-all duration-150 ${
+                    filled
+                      ? 'bg-[#8E5F1E] dark:bg-[#DFB365] scale-110'
+                      : 'border-2 border-[#8A6028]/35 dark:border-[#DFB365]/35'
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          {pinError && (
+            <p className="text-xs font-semibold text-red-600 dark:text-red-400 -mt-2">
+              {pinError}
+            </p>
+          )}
+
+          <div className="grid grid-cols-3 gap-2.5 max-w-[264px] mx-auto">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                disabled={pinChecking}
+                onClick={() => handlePinKey(d)}
+                className="min-h-[54px] rounded-2xl border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FFFDF9] dark:bg-[#141A29] text-lg font-display font-bold text-[#1E1610] dark:text-[#F6F0E4] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] active:scale-95 transition-all cursor-pointer"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setPinDigits('');
+                setPinError('');
+              }}
+              className="min-h-[54px] rounded-2xl text-xs font-semibold text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB]/60 dark:hover:bg-white/[0.06] cursor-pointer"
+            >
+              {t.reset}
+            </button>
+            <button
+              type="button"
+              disabled={pinChecking}
+              onClick={() => handlePinKey('0')}
+              className="min-h-[54px] rounded-2xl border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FFFDF9] dark:bg-[#141A29] text-lg font-display font-bold text-[#1E1610] dark:text-[#F6F0E4] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] active:scale-95 transition-all cursor-pointer"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              aria-label={t.delete}
+              onClick={() => {
+                setPinDigits((prev) => prev.slice(0, -1));
+                setPinError('');
+              }}
+              className="min-h-[54px] rounded-2xl flex items-center justify-center text-[#5A4733] dark:text-[#CFC3B0] hover:bg-[#EFE8DB]/60 dark:hover:bg-white/[0.06] cursor-pointer"
+            >
+              <Delete className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -328,9 +453,25 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </p>
         </div>
 
-        {records.length > 0 && (
+        {(records.length > 0 || pinConfigured) && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {storageStats.count > 0 && (
+            {pinConfigured && (
+              <button
+                type="button"
+                onClick={() => {
+                  closePreview();
+                  stopPlaylist();
+                  setUnlocked(false);
+                  setPinDigits('');
+                  setPinError('');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6]/80 dark:bg-[#161D2F] text-xs sm:text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Lock className="w-4 h-4" />
+                <span>{t.pinLockNowBtn}</span>
+              </button>
+            )}
+            {records.length > 0 && storageStats.count > 0 && (
               <button
                 type="button"
                 onClick={handleClearMediaOnly}
@@ -340,14 +481,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <span>{t.histClearMediaBtn}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleClearAllEverything}
-              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-sm font-medium text-[#4A3B2C] dark:text-[#DDD4C4] hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-900/50 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>{t.historyClearAll}</span>
-            </button>
+            {records.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllEverything}
+                className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#101522] text-sm font-medium text-[#4A3B2C] dark:text-[#DDD4C4] hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-900/50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{t.historyClearAll}</span>
+              </button>
+            )}
           </div>
         )}
       </div>

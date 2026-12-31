@@ -289,7 +289,7 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({
                 value={slider}
                 onChange={(e) => setSlider(Number(e.target.value))}
                 aria-label={t.compareTitle}
-                className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                className="studio-slider w-full"
               />
               <p className="text-center text-xs text-[#685847] dark:text-[#A89F8F]">
                 {t.compareSliderHint}

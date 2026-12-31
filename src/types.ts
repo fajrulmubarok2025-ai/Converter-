@@ -18,6 +18,20 @@ export type CropFitMode = 'fill' | 'fit';
 
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
 
+export type StabilizationLevel = 'off' | 'gentle' | 'strong';
+
+export type EqPreset = 'none' | 'voice' | 'bass' | 'podcast' | 'warm';
+
+export type VideoFilterId = 'none' | 'vivid' | 'warm' | 'cool' | 'vintage' | 'bw';
+
+export type VideoRotateOption = 0 | 90 | 180 | 270;
+
+export interface TrimSegment {
+  id: string;
+  start: number;
+  end: number;
+}
+
 export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 
 export interface WatermarkConfig {
@@ -50,6 +64,20 @@ export interface CustomPreset {
   cropMode: CropFitMode;
   speed: SpeedOption;
   muteAudio: boolean;
+  stabilization?: StabilizationLevel;
+  noiseReduce?: boolean;
+  normalizeAudio?: boolean;
+  eqPreset?: EqPreset;
+  rotate?: VideoRotateOption;
+  flipH?: boolean;
+  reverse?: boolean;
+  videoFilter?: VideoFilterId;
+  videoBrightness?: number; // -100..100
+  videoContrast?: number; // -100..100
+  videoSaturation?: number; // -100..100
+  videoFadeInSec?: number;
+  videoFadeOutSec?: number;
+  autoCutSilence?: boolean;
   watermark?: WatermarkConfig;
 }
 
@@ -101,6 +129,22 @@ export interface ConversionJob {
   trimStart?: number;
   trimEnd?: number;
   speed?: SpeedOption;
+  stabilization?: StabilizationLevel;
+  noiseReduce?: boolean;
+  normalizeAudio?: boolean;
+  eqPreset?: EqPreset;
+  rotate?: VideoRotateOption;
+  flipH?: boolean;
+  reverse?: boolean;
+  videoFilter?: VideoFilterId;
+  videoBrightness?: number; // -100..100
+  videoContrast?: number; // -100..100
+  videoSaturation?: number; // -100..100
+  videoFadeInSec?: number;
+  videoFadeOutSec?: number;
+  autoCutSilence?: boolean;
+  isHighlightJob?: boolean;
+  highlightSegments?: Array<{start: number; end: number}>;
   watermark?: WatermarkConfig;
   subtitleFileName?: string;
   isMergeJob?: boolean;
@@ -210,6 +254,7 @@ export interface PhotoEditState {
   crop: CropRect;
   aspectPreset: string; // 'free' | '1:1' | '4:5' | '16:9' | '9:16' | '4:3'
   frame?: PhotoFrameId;
+  pasFotoBg?: '' | '#C62828' | '#1565C0' | '#FFFFFF';
   watermark?: WatermarkConfig;
   blurRegions?: BlurRegion[];
   layers: EditorLayer[];

@@ -294,13 +294,100 @@ details[open] .dev-chevron {
   transform: rotate(180deg);
 }
 
+/* Smooth video merge transition preview keyframes (compositor-only) */
+@keyframes mergeFadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes mergeDissolveIn {
+  0% { opacity: 0; transform: scale(1.06); filter: blur(4px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+@keyframes mergeSlideInLeft {
+  0% { transform: translate3d(100%, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes mergeSlideOutLeft {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-100%, 0, 0); }
+}
+
+@keyframes mergeSlideInRight {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes mergeSlideOutRight {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
+}
+
+@keyframes mergeWipeLeft {
+  0% { clip-path: inset(0 0 0 100%); }
+  100% { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes mergeWipeRight {
+  0% { clip-path: inset(0 100% 0 0); }
+  100% { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes mergeCircleOpen {
+  0% { clip-path: circle(0% at 50% 50%); opacity: 0.4; }
+  100% { clip-path: circle(78% at 50% 50%); opacity: 1; }
+}
+
+@keyframes mergeZoomIn {
+  0% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes mergeZoomOutBase {
+  0% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.92); opacity: 0.35; }
+}
+
+@keyframes mergeProgressFill {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+.merge-tr-bar { animation: mergeProgressFill var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+.merge-tr-fade-in { animation: mergeFadeIn var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-dissolve-in { animation: mergeDissolveIn var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-slideleft-in { animation: mergeSlideInLeft var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-slideleft-out { animation: mergeSlideOutLeft var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-slideright-in { animation: mergeSlideInRight var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-slideright-out { animation: mergeSlideOutRight var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-wipeleft-in { animation: mergeWipeLeft var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-wiperight-in { animation: mergeWipeRight var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-circleopen-in { animation: mergeCircleOpen var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-zoomin-in { animation: mergeZoomIn var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.merge-tr-zoomin-out { animation: mergeZoomOutBase var(--tr-dur, 800ms) cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
 @media (prefers-reduced-motion: reduce) {
   .animate-page-enter,
   .animate-card-enter,
   .animate-backdrop-in,
   .animate-modal-in,
   .animate-toast-in,
-  .progress-shimmer::after {
+  .progress-shimmer::after,
+  .merge-tr-bar,
+  .merge-tr-fade-in,
+  .merge-tr-dissolve-in,
+  .merge-tr-slideleft-in,
+  .merge-tr-slideleft-out,
+  .merge-tr-slideright-in,
+  .merge-tr-slideright-out,
+  .merge-tr-wipeleft-in,
+  .merge-tr-wiperight-in,
+  .merge-tr-circleopen-in,
+  .merge-tr-zoomin-in,
+  .merge-tr-zoomin-out {
     animation: none !important;
   }
   * {

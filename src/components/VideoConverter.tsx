@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   Bell,
@@ -7,12 +8,15 @@ import {
   Bookmark,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Columns2,
   Crop,
   Download,
   FileAudio,
   FileText,
   FileVideo,
+  Film,
+  FlipHorizontal2,
   Gauge,
   Image as ImageIcon,
   Layers,
@@ -22,17 +26,23 @@ import {
   Merge,
   MessageCircle,
   Music2,
+  Palette,
   Play,
   Plus,
+  RotateCw,
   Scissors,
   Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Sticker,
   Trash2,
   Type,
+  Undo2,
   Upload,
+  Volume2,
   VolumeX,
+  Wand2,
   X,
   AlertCircle,
   Loader2,
@@ -45,14 +55,20 @@ import type {
   ConversionJob,
   CropFitMode,
   CustomPreset,
+  EqPreset,
+  HistoryRecord,
   MergeTransitionType,
   OutputFormat,
   ResolutionOption,
   SelectedVideoItem,
   SpeedOption,
+  StabilizationLevel,
+  VideoFilterId,
+  VideoRotateOption,
   WatermarkConfig,
   WatermarkPosition,
 } from '../types';
+import {TransitionPreviewStage} from './TransitionPreviewStage';
 import type {TranslationKeys} from '../i18n';
 import {
   formatBytes,
@@ -80,6 +96,9 @@ import {loadWatermarkLogoDataUrl} from '../utils/logoLoader';
 import {parseSrt} from '../utils/srtParser';
 import {BatchCropModal} from './BatchCropModal';
 import {BeforeAfterModal} from './BeforeAfterModal';
+import {MultiTrimModal} from './MultiTrimModal';
+import {SlideshowModal} from './SlideshowModal';
+import {StickerMakerModal} from './StickerMakerModal';
 
 const CUSTOM_PRESETS_KEY = 'klipfoto_custom_presets';
 
@@ -106,6 +125,20 @@ interface VideoConverterProps {
       cropOffsetX: number;
       cropOffsetY: number;
       speed: SpeedOption;
+      stabilization?: StabilizationLevel;
+      noiseReduce?: boolean;
+      normalizeAudio?: boolean;
+      eqPreset?: EqPreset;
+      rotate?: VideoRotateOption;
+      flipH?: boolean;
+      reverse?: boolean;
+      videoFilter?: VideoFilterId;
+      videoBrightness?: number;
+      videoContrast?: number;
+      videoSaturation?: number;
+      videoFadeInSec?: number;
+      videoFadeOutSec?: number;
+      autoCutSilence?: boolean;
       watermark?: WatermarkConfig;
       subtitleFile?: File;
       bgAudioFile?: File;
@@ -127,6 +160,12 @@ interface VideoConverterProps {
       transitionDuration?: number;
     },
   ) => void;
+  onHighlightSegments?: (
+    file: File,
+    segments: Array<{start: number; end: number}>,
+    options: {resolution: ResolutionOption; compression: CompressionPreset; muteAudio?: boolean},
+  ) => void;
+  onRecordHistory?: (item: HistoryRecord, blob?: Blob) => void;
   onClearCompleted: () => void;
   onRemoveJob: (id: string) => void;
   onToast: (msg: string) => void;
@@ -165,6 +204,8 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   onEnableNotifications,
   onEnqueueFiles,
   onMergeVideos,
+  onHighlightSegments,
+  onRecordHistory,
   onClearCompleted,
   onRemoveJob,
   onToast,
@@ -190,6 +231,24 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const [batchOffsetX, setBatchOffsetX] = useState(0.5);
   const [batchOffsetY, setBatchOffsetY] = useState(0.5);
   const [speed, setSpeed] = useState<SpeedOption>(1);
+  const [stabilization, setStabilization] = useState<StabilizationLevel>('off');
+  const [noiseReduce, setNoiseReduce] = useState(false);
+  const [normalizeAudio, setNormalizeAudio] = useState(false);
+  const [eqPreset, setEqPreset] = useState<EqPreset>('none');
+  const [videoRotate, setVideoRotate] = useState<VideoRotateOption>(0);
+  const [videoFlipH, setVideoFlipH] = useState(false);
+  const [videoReverse, setVideoReverse] = useState(false);
+  const [videoFilter, setVideoFilter] = useState<VideoFilterId>('none');
+  const [videoBrightness, setVideoBrightness] = useState(0);
+  const [videoContrast, setVideoContrast] = useState(0);
+  const [videoSaturation, setVideoSaturation] = useState(0);
+  const [videoFadeInSec, setVideoFadeInSec] = useState(0);
+  const [videoFadeOutSec, setVideoFadeOutSec] = useState(0);
+  const [autoCutSilence, setAutoCutSilence] = useState(false);
+  const [batchRenamePrefix, setBatchRenamePrefix] = useState('');
+  const [multiTrimItem, setMultiTrimItem] = useState<SelectedVideoItem | null>(null);
+  const [slideshowOpen, setSlideshowOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [watermark, setWatermark] = useState<WatermarkConfig>({
     enabled: false,
     type: 'text',
@@ -510,6 +569,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       cropMode,
       speed,
       muteAudio,
+      stabilization,
+      noiseReduce,
+      normalizeAudio,
+      eqPreset,
+      rotate: videoRotate,
+      flipH: videoFlipH,
+      reverse: videoReverse,
+      videoFilter,
+      videoBrightness,
+      videoContrast,
+      videoSaturation,
+      videoFadeInSec,
+      videoFadeOutSec,
+      autoCutSilence,
       watermark: watermark.enabled
         ? {
             enabled: true,
@@ -534,6 +607,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     setCropMode(preset.cropMode);
     setSpeed(preset.speed);
     setMuteAudio(preset.muteAudio);
+    setStabilization(preset.stabilization || 'off');
+    setNoiseReduce(Boolean(preset.noiseReduce));
+    setNormalizeAudio(Boolean(preset.normalizeAudio));
+    setEqPreset(preset.eqPreset || 'none');
+    setVideoRotate(preset.rotate || 0);
+    setVideoFlipH(Boolean(preset.flipH));
+    setVideoReverse(Boolean(preset.reverse));
+    setVideoFilter(preset.videoFilter || 'none');
+    setVideoBrightness(preset.videoBrightness ?? 0);
+    setVideoContrast(preset.videoContrast ?? 0);
+    setVideoSaturation(preset.videoSaturation ?? 0);
+    setVideoFadeInSec(preset.videoFadeInSec ?? 0);
+    setVideoFadeOutSec(preset.videoFadeOutSec ?? 0);
+    setAutoCutSilence(Boolean(preset.autoCutSilence));
     if (preset.watermark) {
       setWatermark((w) => ({
         ...w,
@@ -674,6 +761,15 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const handleStart = async () => {
     if (selectedItems.length === 0) return;
     const isVideoOut = outputFormat !== 'mp3' && outputFormat !== 'gif';
+    const cleanPrefix = batchRenamePrefix.trim().replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, '-');
+    let outputBaseNames: Record<string, string> | undefined;
+    if (cleanPrefix && selectedItems.length >= 2) {
+      outputBaseNames = {};
+      selectedItems.forEach((it, idx) => {
+        outputBaseNames![it.id] = `${cleanPrefix}-${String(idx + 1).padStart(2, '0')}`;
+      });
+    }
+    const allowAudioEnhance = outputFormat === 'mp3' || (!muteAudio && outputFormat !== 'gif');
     onEnqueueFiles(selectedItems, {
       outputFormat,
       compression,
@@ -685,6 +781,20 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       cropOffsetX: batchOffsetX,
       cropOffsetY: batchOffsetY,
       speed,
+      stabilization: outputFormat !== 'mp3' && stabilization !== 'off' ? stabilization : undefined,
+      noiseReduce: allowAudioEnhance && noiseReduce ? true : undefined,
+      normalizeAudio: allowAudioEnhance && normalizeAudio ? true : undefined,
+      eqPreset: allowAudioEnhance && eqPreset !== 'none' ? eqPreset : undefined,
+      rotate: outputFormat !== 'mp3' && videoRotate !== 0 ? videoRotate : undefined,
+      flipH: outputFormat !== 'mp3' && videoFlipH ? true : undefined,
+      reverse: outputFormat !== 'mp3' && videoReverse ? true : undefined,
+      videoFilter: outputFormat !== 'mp3' && videoFilter !== 'none' ? videoFilter : undefined,
+      videoBrightness: outputFormat !== 'mp3' && videoBrightness !== 0 ? videoBrightness : undefined,
+      videoContrast: outputFormat !== 'mp3' && videoContrast !== 0 ? videoContrast : undefined,
+      videoSaturation: outputFormat !== 'mp3' && videoSaturation !== 0 ? videoSaturation : undefined,
+      videoFadeInSec: isVideoOut && videoFadeInSec > 0 ? videoFadeInSec : undefined,
+      videoFadeOutSec: isVideoOut && videoFadeOutSec > 0 ? videoFadeOutSec : undefined,
+      autoCutSilence: isVideoOut && autoCutSilence ? true : undefined,
       watermark: outputFormat !== 'mp3' && hasActiveWatermark(watermark) ? watermark : undefined,
       subtitleFile: isVideoOut ? subtitleFile || undefined : undefined,
       bgAudioFile: isVideoOut ? bgAudioFile || undefined : undefined,
@@ -693,8 +803,55 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       bgAudioVolume: isVideoOut && bgAudioFile ? bgAudioVolume / 100 : undefined,
       fadeInSec: outputFormat === 'mp3' && fadeInSec > 0 ? fadeInSec : undefined,
       fadeOutSec: outputFormat === 'mp3' && fadeOutSec > 0 ? fadeOutSec : undefined,
+      outputBaseNames,
     });
     setSelectedItems([]);
+  };
+
+  const handleMultiTrimSeparate = (item: SelectedVideoItem, segments: Array<{start: number; end: number}>) => {
+    const base = stripExtension(item.file.name).slice(0, 22);
+    const outputBaseNames: Record<string, string> = {};
+    const parts: SelectedVideoItem[] = segments.map((seg, i) => {
+      const partId = `${item.id}_mt_${i}_${Date.now()}`;
+      outputBaseNames[partId] = `${base}-part-${String(i + 1).padStart(2, '0')}`;
+      return {...item, id: partId, trimStart: seg.start, trimEnd: seg.end};
+    });
+    const targetFormat = outputFormat === 'gif' ? 'mp4' : outputFormat;
+    const isVideoOut = targetFormat !== 'mp3';
+    const allowAudioEnhance = targetFormat === 'mp3' || !muteAudio;
+    onEnqueueFiles(parts, {
+      outputFormat: targetFormat,
+      compression,
+      resolution,
+      audioBitrate,
+      muteAudio: isVideoOut ? muteAudio : false,
+      aspectRatio: isVideoOut ? aspectRatio : 'original',
+      cropMode,
+      cropOffsetX: item.cropOffsetX ?? batchOffsetX,
+      cropOffsetY: item.cropOffsetY ?? batchOffsetY,
+      speed,
+      stabilization: isVideoOut && stabilization !== 'off' ? stabilization : undefined,
+      noiseReduce: allowAudioEnhance && noiseReduce ? true : undefined,
+      normalizeAudio: allowAudioEnhance && normalizeAudio ? true : undefined,
+      eqPreset: allowAudioEnhance && eqPreset !== 'none' ? eqPreset : undefined,
+      rotate: isVideoOut && videoRotate !== 0 ? videoRotate : undefined,
+      flipH: isVideoOut && videoFlipH ? true : undefined,
+      reverse: isVideoOut && videoReverse ? true : undefined,
+      videoFilter: isVideoOut && videoFilter !== 'none' ? videoFilter : undefined,
+      videoBrightness: isVideoOut && videoBrightness !== 0 ? videoBrightness : undefined,
+      videoContrast: isVideoOut && videoContrast !== 0 ? videoContrast : undefined,
+      videoSaturation: isVideoOut && videoSaturation !== 0 ? videoSaturation : undefined,
+      videoFadeInSec: isVideoOut && videoFadeInSec > 0 ? videoFadeInSec : undefined,
+      videoFadeOutSec: isVideoOut && videoFadeOutSec > 0 ? videoFadeOutSec : undefined,
+      outputBaseNames,
+    });
+    onToast(t.multiTrimStartedSep.replace('{count}', String(parts.length)));
+  };
+
+  const handleMultiTrimMerge = (item: SelectedVideoItem, segments: Array<{start: number; end: number}>) => {
+    if (!onHighlightSegments || segments.length < 2) return;
+    onHighlightSegments(item.file, segments, {resolution, compression, muteAudio});
+    onToast(t.multiTrimStartedMerge.replace('{count}', String(segments.length)));
   };
 
   const handleOpenCropModal = (index = 0) => {
@@ -902,7 +1059,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
 
       {/* Compact Home Quick Actions Strip */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 -mt-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8E7D6A] dark:text-[#8E8678] whitespace-nowrap pr-1">
+        <span className="text-xs font-semibold text-[#7A6754] dark:text-[#A89F8F] whitespace-nowrap pr-1">
           {t.qaTitle}
         </span>
         {[
@@ -953,6 +1110,18 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             label: t.qaCollage,
             icon: LayoutGrid,
             onClick: () => onQuickNavigate?.('collage'),
+          },
+          {
+            id: 'slideshow',
+            label: t.slideshowBtn,
+            icon: Film,
+            onClick: () => setSlideshowOpen(true),
+          },
+          {
+            id: 'sticker',
+            label: t.stickerBtn,
+            icon: Sticker,
+            onClick: () => setStickerOpen(true),
           },
           {
             id: 'mp3',
@@ -1083,6 +1252,28 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </div>
               </div>
 
+              {selectedItems.length >= 2 && (
+                <div className="px-5 py-3 bg-[#FAF5EC]/80 dark:bg-[#131929] border-b border-[#8A6028]/10 dark:border-[#DFB365]/10 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] font-semibold text-[#5A4733] dark:text-[#CEC2AF] mb-1">
+                      {t.batchRenameTitle}
+                    </div>
+                    <input
+                      type="text"
+                      value={batchRenamePrefix}
+                      onChange={(e) => setBatchRenamePrefix(e.target.value)}
+                      placeholder={t.batchRenamePlaceholder}
+                      className="w-full min-h-[34px] px-3 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FFFDF9] dark:bg-[#0D121F] text-xs text-[#1E1610] dark:text-[#F6F0E4] placeholder:text-[#8E7D6A]"
+                    />
+                  </div>
+                  <div className="text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F] shrink-0">
+                    {batchRenamePrefix.trim()
+                      ? `${t.batchRenamePreview}: ${batchRenamePrefix.trim().replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, '-')}-01.${outputFormat}`
+                      : t.batchRenameHint}
+                  </div>
+                </div>
+              )}
+
               {selectedItems.map((item) => {
                 const isAudio = isAudioFile(item.file);
                 const videoIdx = videoIndexById.get(item.id) ?? 0;
@@ -1184,6 +1375,18 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                       </button>
                     )}
 
+                    {!isAudio && (
+                      <button
+                        type="button"
+                        onClick={() => setMultiTrimItem(item)}
+                        title={t.multiTrimTitle}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#FBF4E6] dark:hover:bg-[#1C2336] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        <Scissors className="w-3 h-3" />
+                        <span className="hidden sm:inline">{t.multiTrimBtn}</span>
+                      </button>
+                    )}
+
                     {!isAudio && (item.duration ?? 0) > 30.2 && (
                       <button
                         type="button"
@@ -1228,7 +1431,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Lightbulb className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
-                  <span className="text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] uppercase tracking-wider truncate">
+                  <span className="text-xs font-semibold text-[#5C3D12] dark:text-[#F0CF8E] truncate">
                     {t.smartRecTitle}
                   </span>
                 </div>
@@ -1387,6 +1590,30 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono-num">{job.speed}×</span>
+                              </>
+                            )}
+                            {job.stabilization && job.stabilization !== 'off' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#8E5F1E] dark:text-[#DFB365] font-medium">
+                                  {t.stabBadge}
+                                </span>
+                              </>
+                            )}
+                            {(job.noiseReduce || job.normalizeAudio || (job.eqPreset && job.eqPreset !== 'none')) && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                  {t.audioEnhanceBadge}
+                                </span>
+                              </>
+                            )}
+                            {job.autoCutSilence && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#8E5F1E] dark:text-[#DFB365] font-medium">
+                                  {t.autoCutBadge}
+                                </span>
                               </>
                             )}
                             {job.status === 'completed' && job.outputSize !== undefined ? (
@@ -1864,6 +2091,217 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </div>
               </div>
 
+              {/* Video Stabilization */}
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                      <Activity className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365]" />
+                      <span>{t.stabilizationTitle}</span>
+                    </div>
+                    <p className="text-[11px] text-[#685847] dark:text-[#A89F8F]">
+                      {t.stabilizationHint}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
+                  {(
+                    [
+                      ['off', t.stabOff],
+                      ['gentle', t.stabGentle],
+                      ['strong', t.stabStrong],
+                    ] as [StabilizationLevel, string][]
+                  ).map(([lvl, label]) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setStabilization(lvl)}
+                      className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        stabilization === lvl
+                          ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                          : 'text-[#685847] dark:text-[#A89F8F] hover:text-[#1E1610] dark:hover:text-[#F6F0E4]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Rotate, Mirror & Reverse Video (collapsible) */}
+              <details
+                open={videoRotate !== 0 || videoFlipH || videoReverse || undefined}
+                className="group rounded-xl border border-[#8A6028]/14 dark:border-[#DFB365]/12 bg-[#FAF6EE]/55 dark:bg-[#111726]/55 px-3.5 py-2.5"
+              >
+                <summary className="flex items-center justify-between gap-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none min-h-[28px]">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                    <RotateCw className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                    <span>{t.videoTransformTitle}</span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    {(videoRotate !== 0 || videoFlipH || videoReverse) && (
+                      <span className="text-[11px] font-semibold font-mono-num text-[#8E5F1E] dark:text-[#DFB365]">
+                        {[
+                          videoRotate !== 0 ? `${videoRotate}°` : '',
+                          videoFlipH ? t.flipHLabel : '',
+                          videoReverse ? t.reverseLabel : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    )}
+                    <ChevronDown className="w-4 h-4 text-[#7A6957] dark:text-[#A89F8F] transition-transform duration-200 dev-chevron" />
+                  </span>
+                </summary>
+                <div className="space-y-2.5 pt-3">
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#EFE8DB]/85 dark:bg-[#161C2C]">
+                    {([0, 90, 180, 270] as VideoRotateOption[]).map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() => setVideoRotate(deg)}
+                        className={`min-h-[34px] rounded-lg text-xs font-mono-num font-semibold cursor-pointer ${
+                          videoRotate === deg
+                            ? 'bg-[#FFFDF9] dark:bg-[#222B40] text-[#8E5F1E] dark:text-[#DFB365] shadow-sm'
+                            : 'text-[#685847] dark:text-[#A89F8F]'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setVideoFlipH((v) => !v)}
+                      className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        videoFlipH
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                          : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#4A3825] dark:text-[#DDD4C4]'
+                      }`}
+                    >
+                      <FlipHorizontal2 className="w-3.5 h-3.5" />
+                      <span>{t.flipHLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVideoReverse((v) => !v)}
+                      className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        videoReverse
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                          : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#4A3825] dark:text-[#DDD4C4]'
+                      }`}
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>{t.reverseLabel}</span>
+                    </button>
+                  </div>
+                  {videoReverse && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">{t.reverseWarn}</p>
+                  )}
+                </div>
+              </details>
+
+              {/* Video Color Filters & Fade (collapsible) */}
+              <details
+                open={
+                  videoFilter !== 'none' ||
+                  videoBrightness !== 0 ||
+                  videoContrast !== 0 ||
+                  videoSaturation !== 0 ||
+                  videoFadeInSec > 0 ||
+                  videoFadeOutSec > 0 ||
+                  undefined
+                }
+                className="group rounded-xl border border-[#8A6028]/14 dark:border-[#DFB365]/12 bg-[#FAF6EE]/55 dark:bg-[#111726]/55 px-3.5 py-2.5"
+              >
+                <summary className="flex items-center justify-between gap-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none min-h-[28px]">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                    <Palette className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                    <span>{t.videoFilterTitle}</span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    {(videoFilter !== 'none' ||
+                      videoBrightness !== 0 ||
+                      videoContrast !== 0 ||
+                      videoSaturation !== 0 ||
+                      videoFadeInSec > 0 ||
+                      videoFadeOutSec > 0) && (
+                      <span className="text-[11px] font-semibold text-[#8E5F1E] dark:text-[#DFB365]">
+                        {videoFilter !== 'none'
+                          ? {
+                              none: '',
+                              vivid: t.vfVivid,
+                              warm: t.vfWarm,
+                              cool: t.vfCool,
+                              vintage: t.vfVintage,
+                              bw: t.vfBw,
+                            }[videoFilter]
+                          : 'Custom'}
+                      </span>
+                    )}
+                    <ChevronDown className="w-4 h-4 text-[#7A6957] dark:text-[#A89F8F] transition-transform duration-200 dev-chevron" />
+                  </span>
+                </summary>
+                <div className="space-y-2.5 pt-3">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['none', t.vfNone],
+                        ['vivid', t.vfVivid],
+                        ['warm', t.vfWarm],
+                        ['cool', t.vfCool],
+                        ['vintage', t.vfVintage],
+                        ['bw', t.vfBw],
+                      ] as [VideoFilterId, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setVideoFilter(id)}
+                        className={`min-h-[32px] rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                          videoFilter === id
+                            ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                            : 'border-[#8A6028]/15 dark:border-[#DFB365]/14 text-[#685847] dark:text-[#A89F8F]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                    <label className="space-y-1">
+                      <span className="text-[#685847] dark:text-[#A89F8F]">{t.adjBrightness}</span>
+                      <input type="range" min={-40} max={40} value={videoBrightness} onChange={(e) => setVideoBrightness(Number(e.target.value))} className="studio-slider w-full" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#685847] dark:text-[#A89F8F]">{t.adjContrast}</span>
+                      <input type="range" min={-40} max={40} value={videoContrast} onChange={(e) => setVideoContrast(Number(e.target.value))} className="studio-slider w-full" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#685847] dark:text-[#A89F8F]">{t.adjSaturation}</span>
+                      <input type="range" min={-60} max={60} value={videoSaturation} onChange={(e) => setVideoSaturation(Number(e.target.value))} className="studio-slider w-full" />
+                    </label>
+                  </div>
+                  {outputFormat !== 'gif' && (
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <label className="space-y-1">
+                        <span className="text-[#685847] dark:text-[#A89F8F]">
+                          {t.videoFadeIn}: {videoFadeInSec.toFixed(1)}s
+                        </span>
+                        <input type="range" min={0} max={4} step={0.5} value={videoFadeInSec} onChange={(e) => setVideoFadeInSec(Number(e.target.value))} className="studio-slider w-full" />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[#685847] dark:text-[#A89F8F]">
+                          {t.videoFadeOut}: {videoFadeOutSec.toFixed(1)}s
+                        </span>
+                        <input type="range" min={0} max={4} step={0.5} value={videoFadeOutSec} onChange={(e) => setVideoFadeOutSec(Number(e.target.value))} className="studio-slider w-full" />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </details>
+
               {/* Mute audio toggle */}
               <button
                 type="button"
@@ -2023,7 +2461,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                             max={150}
                             value={originalVolume}
                             onChange={(e) => setOriginalVolume(Number(e.target.value))}
-                            className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                            className="studio-slider w-full"
                           />
                         </div>
                       )}
@@ -2038,7 +2476,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                           max={150}
                           value={bgAudioVolume}
                           onChange={(e) => setBgAudioVolume(Number(e.target.value))}
-                          className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                          className="studio-slider w-full"
                         />
                       </div>
                     </div>
@@ -2192,6 +2630,124 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             </>
           )}
 
+          {/* Audio Enhancer (available for both MP3 and non-muted video output) */}
+          {(outputFormat === 'mp3' || (outputFormat !== 'gif' && !muteAudio)) && (
+            <details
+              open={
+                noiseReduce ||
+                normalizeAudio ||
+                eqPreset !== 'none' ||
+                (outputFormat !== 'mp3' && autoCutSilence) ||
+                undefined
+              }
+              className="group rounded-xl border border-[#8A6028]/14 dark:border-[#DFB365]/12 bg-[#FAF6EE]/55 dark:bg-[#111726]/55 px-3.5 py-2.5"
+            >
+              <summary className="flex items-center justify-between gap-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none min-h-[28px]">
+                <span className="flex items-center gap-1.5 text-sm font-medium text-[#3E3024] dark:text-[#DDD4C4]">
+                  <Volume2 className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                  <span>{t.audioEnhanceTitle}</span>
+                </span>
+                <span className="flex items-center gap-2 shrink-0">
+                  {(noiseReduce ||
+                    normalizeAudio ||
+                    eqPreset !== 'none' ||
+                    (outputFormat !== 'mp3' && autoCutSilence)) && (
+                    <span className="text-[11px] font-semibold text-[#8E5F1E] dark:text-[#DFB365]">
+                      {eqPreset !== 'none'
+                        ? `EQ: ${
+                            {
+                              none: '',
+                              voice: t.eqVoice,
+                              bass: t.eqBass,
+                              podcast: t.eqPodcast,
+                              warm: t.eqWarm,
+                            }[eqPreset]
+                          }`
+                        : [
+                            noiseReduce ? 'NR' : '',
+                            normalizeAudio ? 'Norm' : '',
+                            outputFormat !== 'mp3' && autoCutSilence ? 'Auto-cut' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                    </span>
+                  )}
+                  <ChevronDown className="w-4 h-4 text-[#7A6957] dark:text-[#A89F8F] transition-transform duration-200 dev-chevron" />
+                </span>
+              </summary>
+              <div className="space-y-2.5 pt-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNoiseReduce((v) => !v)}
+                    className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                      noiseReduce
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#4A3825] dark:text-[#DDD4C4]'
+                    }`}
+                  >
+                    {t.noiseReduceLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNormalizeAudio((v) => !v)}
+                    className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                      normalizeAudio
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#4A3825] dark:text-[#DDD4C4]'
+                    }`}
+                  >
+                    {t.normalizeAudioLabel}
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['none', t.eqNone],
+                      ['voice', t.eqVoice],
+                      ['bass', t.eqBass],
+                      ['podcast', t.eqPodcast],
+                      ['warm', t.eqWarm],
+                    ] as [EqPreset, string][]
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setEqPreset(id)}
+                      className={`min-h-[30px] rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        eqPreset === id
+                          ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                          : 'border-[#8A6028]/15 dark:border-[#DFB365]/14 text-[#685847] dark:text-[#A89F8F]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {outputFormat !== 'mp3' && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoCutSilence((v) => !v)}
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left cursor-pointer ${
+                      autoCutSilence
+                        ? 'border-[#8E5F1E] dark:border-[#DFB365] bg-[#8E5F1E]/12 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365]'
+                        : 'border-[#8A6028]/16 dark:border-[#DFB365]/14 text-[#3E3024] dark:text-[#DDD4C4]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Wand2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        <span className="block text-xs font-semibold leading-tight">{t.autoCutSilenceLabel}</span>
+                        <span className="block text-[10px] opacity-75">{t.autoCutSilenceHint}</span>
+                      </span>
+                    </span>
+                    <span className={`w-4 h-4 rounded-full border shrink-0 ${autoCutSilence ? 'bg-[#8E5F1E] dark:bg-[#DFB365] border-transparent' : 'border-[#8A6028]/35'}`} />
+                  </button>
+                )}
+              </div>
+            </details>
+          )}
+
           {/* Audio Cutter & Ringtone Maker (when MP3 selected with a media item) */}
           {outputFormat === 'mp3' && primaryAudioItem && audioPreviewDur > 0.5 && (
             <div className="rounded-2xl border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FBF4E6]/45 dark:bg-[#131927]/80 p-3.5 space-y-2.5">
@@ -2237,7 +2793,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         trimStart: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                    className="studio-slider w-full"
                   />
                 </div>
                 <div>
@@ -2258,7 +2814,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                         trimEnd: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                    className="studio-slider w-full"
                   />
                 </div>
                 <div>
@@ -2273,7 +2829,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                     step={0.5}
                     value={fadeInSec}
                     onChange={(e) => setFadeInSec(Number(e.target.value))}
-                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                    className="studio-slider w-full"
                   />
                 </div>
                 <div>
@@ -2288,7 +2844,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                     step={0.5}
                     value={fadeOutSec}
                     onChange={(e) => setFadeOutSec(Number(e.target.value))}
-                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                    className="studio-slider w-full"
                   />
                 </div>
               </div>
@@ -2479,6 +3035,36 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </div>
               </div>
 
+              {/* Live Smooth Slide / Fade Transition Preview */}
+              {(() => {
+                const clipA = selectedVideoList.find((v) => v.id === mergeOrderIds[0]);
+                const clipB = selectedVideoList.find((v) => v.id === mergeOrderIds[1]);
+                const trLabels: Record<MergeTransitionType, string> = {
+                  none: t.trNone,
+                  fade: t.trFade,
+                  dissolve: t.trDissolve,
+                  wipeleft: t.trWipeLeft,
+                  wiperight: t.trWipeRight,
+                  slideleft: t.trSlideLeft,
+                  slideright: t.trSlideRight,
+                  circleopen: t.trCircleOpen,
+                  zoomin: t.trZoomIn,
+                };
+                return (
+                  <TransitionPreviewStage
+                    transition={mergeTransition}
+                    durationSec={mergeTransitionDuration}
+                    clipAThumb={clipA?.thumbUrl}
+                    clipBThumb={clipB?.thumbUrl}
+                    clipALabel={`${t.mergePreviewClip} 1`}
+                    clipBLabel={`${t.mergePreviewClip} 2`}
+                    transitionLabel={trLabels[mergeTransition]}
+                    previewHeaderLabel={t.mergePreviewLabel}
+                    replayAriaLabel={t.mergePreviewReplay}
+                  />
+                );
+              })()}
+
               <div>
                 <div className="text-xs font-semibold text-[#3C2F22] dark:text-[#E7DFCE] mb-2">
                   {t.mergeTransitionLabel}
@@ -2556,6 +3142,34 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
         t={t}
         job={compareJob}
         sourceFile={compareJob ? onGetSourceFile?.(compareJob.id) : undefined}
+      />
+
+      {/* Multi-Trim / Highlight Modal */}
+      <MultiTrimModal
+        open={Boolean(multiTrimItem)}
+        item={multiTrimItem}
+        t={t}
+        onClose={() => setMultiTrimItem(null)}
+        onExportSeparate={handleMultiTrimSeparate}
+        onExportMerge={handleMultiTrimMerge}
+      />
+
+      {/* Slideshow Photo-to-Video Modal */}
+      <SlideshowModal
+        open={slideshowOpen}
+        onClose={() => setSlideshowOpen(false)}
+        t={t}
+        onRecordHistory={(rec, blob) => onRecordHistory?.(rec, blob)}
+        onToast={onToast}
+      />
+
+      {/* WhatsApp Sticker Maker Modal */}
+      <StickerMakerModal
+        open={stickerOpen}
+        onClose={() => setStickerOpen(false)}
+        t={t}
+        onRecordHistory={(rec, blob) => onRecordHistory?.(rec, blob)}
+        onToast={onToast}
       />
     </div>
   );

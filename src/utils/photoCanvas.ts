@@ -29,6 +29,7 @@ export const DEFAULT_EDIT_STATE: PhotoEditState = {
   crop: {x: 0, y: 0, w: 1, h: 1},
   aspectPreset: 'free',
   frame: 'none',
+  pasFotoBg: '',
   watermark: {enabled: false, type: 'text', text: 'KlipFoto', imageScale: 0.16, position: 'bottom-right', opacity: 0.8},
   blurRegions: [],
   layers: [],
@@ -384,6 +385,10 @@ export function renderPhotoToCanvas(
   canvas.height = outH;
 
   ctx.clearRect(0, 0, outW, outH);
+  if (!compareOriginal && state.pasFotoBg) {
+    ctx.fillStyle = state.pasFotoBg;
+    ctx.fillRect(0, 0, outW, outH);
+  }
   ctx.save();
 
   if (compareOriginal) {

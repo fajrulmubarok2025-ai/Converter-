@@ -25,6 +25,7 @@ import type {
   ConversionJob,
   CropFitMode,
   CustomPreset,
+  EqPreset,
   HistoryRecord,
   LanguageCode,
   MergeTransitionType,
@@ -32,14 +33,18 @@ import type {
   ResolutionOption,
   SelectedVideoItem,
   SpeedOption,
+  StabilizationLevel,
   ThemePreference,
+  VideoFilterId,
+  VideoRotateOption,
   WatermarkConfig,
 } from './types';
 import {saveHistoryBlob} from './utils/historyStore';
 import {translations} from './i18n';
 import {useTheme} from './hooks/useTheme';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
-import {mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
+import {createHighlightFromVideo, mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
+import {hasHistoryPin} from './utils/pinLock';
 import {
   formatSaveResultToast,
   getNotificationStatus,
@@ -185,6 +190,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notifHelpOpen, setNotifHelpOpen] = useState(false);
   const [familyModalOpen, setFamilyModalOpen] = useState(false);
+  const [pinConfigured, setPinConfigured] = useState<boolean>(() => hasHistoryPin());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const unreadDoneRef = useRef(0);
@@ -474,7 +480,15 @@ export default function App() {
             );
           };
 
-          const result = mergeFiles
+          const result = nextJob.isHighlightJob && nextJob.highlightSegments && file
+            ? await createHighlightFromVideo(file, nextJob.highlightSegments, {
+                resolution: nextJob.resolution,
+                compression: nextJob.compression,
+                muteAudio: nextJob.muteAudio,
+                onStatus,
+                onProgress,
+              })
+            : mergeFiles
             ? await mergeVideosToMp4(mergeFiles, {
                 resolution: nextJob.resolution,
                 compression: nextJob.compression,
@@ -499,6 +513,20 @@ export default function App() {
                 trimStart: nextJob.trimStart,
                 trimEnd: nextJob.trimEnd,
                 speed: nextJob.speed,
+                stabilization: nextJob.stabilization,
+                noiseReduce: nextJob.noiseReduce,
+                normalizeAudio: nextJob.normalizeAudio,
+                eqPreset: nextJob.eqPreset,
+                rotate: nextJob.rotate,
+                flipH: nextJob.flipH,
+                reverse: nextJob.reverse,
+                videoFilter: nextJob.videoFilter,
+                videoBrightness: nextJob.videoBrightness,
+                videoContrast: nextJob.videoContrast,
+                videoSaturation: nextJob.videoSaturation,
+                videoFadeInSec: nextJob.videoFadeInSec,
+                videoFadeOutSec: nextJob.videoFadeOutSec,
+                autoCutSilence: nextJob.autoCutSilence,
                 watermark: nextJob.watermark,
                 subtitleFile,
                 bgAudioFile,
@@ -606,6 +634,20 @@ export default function App() {
         cropOffsetX: number;
         cropOffsetY: number;
         speed: SpeedOption;
+        stabilization?: StabilizationLevel;
+        noiseReduce?: boolean;
+        normalizeAudio?: boolean;
+        eqPreset?: EqPreset;
+        rotate?: VideoRotateOption;
+        flipH?: boolean;
+        reverse?: boolean;
+        videoFilter?: VideoFilterId;
+        videoBrightness?: number;
+        videoContrast?: number;
+        videoSaturation?: number;
+        videoFadeInSec?: number;
+        videoFadeOutSec?: number;
+        autoCutSilence?: boolean;
         watermark?: WatermarkConfig;
         subtitleFile?: File;
         bgAudioFile?: File;
@@ -649,6 +691,20 @@ export default function App() {
           trimStart: item.trimStart,
           trimEnd: item.trimEnd,
           speed: options.speed,
+          stabilization: options.stabilization,
+          noiseReduce: options.noiseReduce,
+          normalizeAudio: options.normalizeAudio,
+          eqPreset: options.eqPreset,
+          rotate: options.rotate,
+          flipH: options.flipH,
+          reverse: options.reverse,
+          videoFilter: options.videoFilter,
+          videoBrightness: options.videoBrightness,
+          videoContrast: options.videoContrast,
+          videoSaturation: options.videoSaturation,
+          videoFadeInSec: options.videoFadeInSec,
+          videoFadeOutSec: options.videoFadeOutSec,
+          autoCutSilence: options.autoCutSilence,
           watermark: options.watermark,
           subtitleFileName: options.subtitleFile?.name,
           bgAudioFileName: options.bgAudioFile?.name,
@@ -703,6 +759,42 @@ export default function App() {
         mergeCount: files.length,
         mergeTransition: options.transition,
         mergeTransitionDuration: options.transitionDuration,
+        status: 'queued',
+        progress: 0,
+        createdAt: Date.now(),
+      };
+      setJobs((prev) => [job, ...prev]);
+      setTimeout(() => {
+        processQueue().catch(() => {});
+      }, 0);
+    },
+    [processQueue],
+  );
+
+  const handleHighlightSegments = useCallback(
+    (
+      file: File,
+      segments: Array<{start: number; end: number}>,
+      options: {resolution: ResolutionOption; compression: CompressionPreset; muteAudio?: boolean},
+    ) => {
+      if (segments.length < 2) return;
+      const id = `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      queueFilesRef.current.set(id, file);
+      sourceFilesByJobRef.current.set(id, file);
+      const base = stripExtension(file.name).slice(0, 24);
+      const job: ConversionJob = {
+        id,
+        fileName: `${file.name} (${segments.length})`,
+        sourceSize: file.size,
+        sourceType: file.type,
+        outputFormat: 'mp4',
+        outputFileName: `${base}-highlight-${segments.length}.mp4`,
+        compression: options.compression,
+        resolution: options.resolution,
+        audioBitrate: '192',
+        muteAudio: options.muteAudio,
+        isHighlightJob: true,
+        highlightSegments: segments,
         status: 'queued',
         progress: 0,
         createdAt: Date.now(),
@@ -1027,6 +1119,8 @@ export default function App() {
                 onEnableNotifications={handleEnableNotifications}
                 onEnqueueFiles={handleEnqueueFiles}
                 onMergeVideos={handleMergeVideos}
+                onHighlightSegments={handleHighlightSegments}
+                onRecordHistory={recordHistory}
                 onClearCompleted={handleClearCompleted}
                 onRemoveJob={handleRemoveJob}
                 onToast={showToast}
@@ -1065,6 +1159,7 @@ export default function App() {
                 t={t}
                 lang={lang}
                 records={history}
+                pinConfigured={pinConfigured}
                 focusAudioToken={focusAudioToken}
                 onConsumeFocusAudio={() => setFocusAudioToken(null)}
                 onClearAll={() => setHistory([])}
@@ -1125,7 +1220,7 @@ export default function App() {
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-700/95 backdrop-blur-md text-amber-50 px-3.5 py-2 text-xs font-medium shadow-xl animate-toast-in">
+        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-700/95 backdrop-blur-md text-amber-50 px-3.5 py-2 text-xs font-medium shadow-xl animate-toast-in">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>{t.offlineNotice}</span>
         </div>
@@ -1136,7 +1231,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setToast(null)}
-          className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm text-left rounded-2xl bg-[#1F1710]/95 dark:bg-[#F7F1E4]/95 backdrop-blur-md text-[#FAF3E6] dark:text-[#1A130B] border border-[#C99646]/35 px-4 py-2.5 text-xs sm:text-sm font-medium shadow-2xl animate-toast-in cursor-pointer"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm text-left rounded-2xl bg-[#1F1710]/95 dark:bg-[#F7F1E4]/95 backdrop-blur-md text-[#FAF3E6] dark:text-[#1A130B] border border-[#C99646]/35 px-4 py-2.5 text-xs sm:text-sm font-medium shadow-2xl animate-toast-in cursor-pointer"
         >
           {toast}
         </button>
@@ -1155,6 +1250,9 @@ export default function App() {
         onEnableNotifications={handleEnableNotifications}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        pinConfigured={pinConfigured}
+        onPinChanged={(enabled) => setPinConfigured(enabled)}
+        onToast={showToast}
       />
 
       {/* Notification Permission Recovery Modal */}
