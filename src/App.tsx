@@ -20,15 +20,19 @@ import type {
   AppTab,
   AspectRatioOption,
   AudioBitrateOption,
+  BgAudioMode,
   CompressionPreset,
   ConversionJob,
   CropFitMode,
+  CustomPreset,
   HistoryRecord,
   LanguageCode,
+  MergeTransitionType,
   OutputFormat,
   ResolutionOption,
   SelectedVideoItem,
   SpeedOption,
+  ThemePreference,
   WatermarkConfig,
 } from './types';
 import {saveHistoryBlob} from './utils/historyStore';
@@ -37,6 +41,7 @@ import {useTheme} from './hooks/useTheme';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
 import {mergeVideosToMp4, runMediaConversion} from './utils/converterEngine';
 import {
+  downloadBlob,
   getNotificationStatus,
   getNotificationStatusAsync,
   playCompletionChime,
@@ -107,6 +112,7 @@ export default function App() {
     token: number;
   } | null>(null);
   const [openBatchPhotoToken, setOpenBatchPhotoToken] = useState<number | null>(null);
+  const [openCollagePhotoToken, setOpenCollagePhotoToken] = useState<number | null>(null);
   const [focusAudioToken, setFocusAudioToken] = useState<number | null>(null);
   const [lang, setLang] = useState<LanguageCode>(detectInitialLang);
   const {preference: themePref, setPreference: setThemePref} = useTheme();
@@ -157,8 +163,10 @@ export default function App() {
   }, []);
   const queueFilesRef = useRef<Map<string, File>>(new Map());
   const queueSubtitlesRef = useRef<Map<string, File>>(new Map());
+  const queueBgAudioRef = useRef<Map<string, File>>(new Map());
   const queueMergeFilesRef = useRef<Map<string, File[]>>(new Map());
   const queueOutputBasesRef = useRef<Map<string, string>>(new Map());
+  const sourceFilesByJobRef = useRef<Map<string, File>>(new Map());
   const processingRef = useRef(false);
   const langRef = useRef<LanguageCode>(lang);
   useEffect(() => {
@@ -378,6 +386,7 @@ export default function App() {
         const mergeFiles = queueMergeFilesRef.current.get(jobId);
         const file = queueFilesRef.current.get(jobId);
         const subtitleFile = queueSubtitlesRef.current.get(jobId);
+        const bgAudioFile = queueBgAudioRef.current.get(jobId);
         const outputBaseName = queueOutputBasesRef.current.get(jobId);
         if (!mergeFiles && !file) {
           setJobs((current) =>
@@ -413,6 +422,8 @@ export default function App() {
                 resolution: nextJob.resolution,
                 compression: nextJob.compression,
                 muteAudio: nextJob.muteAudio,
+                transition: nextJob.mergeTransition,
+                transitionDuration: nextJob.mergeTransitionDuration,
                 onStatus,
                 onProgress,
               })
@@ -433,6 +444,12 @@ export default function App() {
                 speed: nextJob.speed,
                 watermark: nextJob.watermark,
                 subtitleFile,
+                bgAudioFile,
+                bgAudioMode: nextJob.bgAudioMode,
+                originalVolume: nextJob.originalVolume,
+                bgAudioVolume: nextJob.bgAudioVolume,
+                fadeInSec: nextJob.fadeInSec,
+                fadeOutSec: nextJob.fadeOutSec,
                 srcWidth: nextJob.srcWidth,
                 srcHeight: nextJob.srcHeight,
                 onStatus,
@@ -507,6 +524,7 @@ export default function App() {
         } finally {
           queueFilesRef.current.delete(jobId);
           queueSubtitlesRef.current.delete(jobId);
+          queueBgAudioRef.current.delete(jobId);
           queueMergeFilesRef.current.delete(jobId);
           queueOutputBasesRef.current.delete(jobId);
         }
@@ -533,14 +551,24 @@ export default function App() {
         speed: SpeedOption;
         watermark?: WatermarkConfig;
         subtitleFile?: File;
+        bgAudioFile?: File;
+        bgAudioMode?: BgAudioMode;
+        originalVolume?: number;
+        bgAudioVolume?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
         outputBaseNames?: Record<string, string>;
       },
     ) => {
       const newJobs: ConversionJob[] = items.map((item, idx) => {
         const id = `job_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
         queueFilesRef.current.set(id, item.file);
+        sourceFilesByJobRef.current.set(id, item.file);
         if (options.subtitleFile) {
           queueSubtitlesRef.current.set(id, options.subtitleFile);
+        }
+        if (options.bgAudioFile) {
+          queueBgAudioRef.current.set(id, options.bgAudioFile);
         }
         const customBase = options.outputBaseNames?.[item.id];
         if (customBase) {
@@ -566,6 +594,12 @@ export default function App() {
           speed: options.speed,
           watermark: options.watermark,
           subtitleFileName: options.subtitleFile?.name,
+          bgAudioFileName: options.bgAudioFile?.name,
+          bgAudioMode: options.bgAudioMode,
+          originalVolume: options.originalVolume,
+          bgAudioVolume: options.bgAudioVolume,
+          fadeInSec: options.fadeInSec,
+          fadeOutSec: options.fadeOutSec,
           srcWidth: item.width,
           srcHeight: item.height,
           status: 'queued',
@@ -589,6 +623,8 @@ export default function App() {
         resolution: ResolutionOption;
         compression: CompressionPreset;
         muteAudio?: boolean;
+        transition?: MergeTransitionType;
+        transitionDuration?: number;
       },
     ) => {
       if (files.length < 2) return;
@@ -608,6 +644,8 @@ export default function App() {
         muteAudio: options.muteAudio,
         isMergeJob: true,
         mergeCount: files.length,
+        mergeTransition: options.transition,
+        mergeTransitionDuration: options.transitionDuration,
         status: 'queued',
         progress: 0,
         createdAt: Date.now(),
@@ -620,23 +658,129 @@ export default function App() {
     [processQueue],
   );
 
-  const handleQuickNavigate = useCallback((intent: 'downloader' | 'batch_photo' | 'audio_playlist') => {
-    if (intent === 'downloader') {
-      setActiveTab('downloader');
-    } else if (intent === 'batch_photo') {
-      setOpenBatchPhotoToken(Date.now());
-      setActiveTab('photo');
-    } else if (intent === 'audio_playlist') {
-      setFocusAudioToken(Date.now());
-      setActiveTab('history');
-    }
+  const handleGetSourceFile = useCallback((jobId: string) => {
+    return sourceFilesByJobRef.current.get(jobId);
   }, []);
+
+  const handleQuickNavigate = useCallback(
+    (intent: 'downloader' | 'batch_photo' | 'audio_playlist' | 'collage') => {
+      if (intent === 'downloader') {
+        setActiveTab('downloader');
+      } else if (intent === 'batch_photo') {
+        setOpenBatchPhotoToken(Date.now());
+        setActiveTab('photo');
+      } else if (intent === 'collage') {
+        setOpenCollagePhotoToken(Date.now());
+        setActiveTab('photo');
+      } else if (intent === 'audio_playlist') {
+        setFocusAudioToken(Date.now());
+        setActiveTab('history');
+      }
+    },
+    [],
+  );
+
+  const handleExportBackup = useCallback(() => {
+    let customPresets: CustomPreset[] = [];
+    try {
+      const raw = localStorage.getItem('klipfoto_custom_presets');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) customPresets = parsed.slice(0, 20);
+      }
+    } catch {
+      // ignore
+    }
+    const payload = {
+      app: 'KlipFoto',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      lang,
+      theme: themePref,
+      customPresets,
+      history: history.slice(0, 60).map((h) => ({
+        id: h.id,
+        kind: h.kind,
+        originalName: h.originalName,
+        outputName: h.outputName,
+        format: h.format,
+        originalSize: h.originalSize,
+        outputSize: h.outputSize,
+        dimensions: h.dimensions,
+        timestamp: h.timestamp,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
+    const dateTag = new Date().toISOString().slice(0, 10);
+    downloadBlob(blob, `klipfoto-backup-${dateTag}.json`);
+    showToast(translations[langRef.current].backupExportedToast);
+  }, [history, lang, themePref, showToast]);
+
+  const handleImportBackup = useCallback(
+    async (file: File) => {
+      const activeT = translations[langRef.current];
+      if (file.size > 2 * 1024 * 1024) {
+        showToast(activeT.backupInvalidToast);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || parsed.app !== 'KlipFoto') {
+          showToast(activeT.backupInvalidToast);
+          return;
+        }
+        const rawLang = parsed.lang;
+        if (rawLang === 'id' || rawLang === 'en' || rawLang === 'ms' || rawLang === 'es') {
+          setLang(rawLang);
+        }
+        const rawTheme = parsed.theme;
+        if (rawTheme === 'auto' || rawTheme === 'light' || rawTheme === 'dark') {
+          setThemePref(rawTheme as ThemePreference);
+        }
+        if (Array.isArray(parsed.customPresets)) {
+          const validPresets = parsed.customPresets
+            .filter(
+              (p): p is CustomPreset =>
+                Boolean(p) &&
+                typeof p === 'object' &&
+                typeof (p as CustomPreset).id === 'string' &&
+                typeof (p as CustomPreset).name === 'string' &&
+                typeof (p as CustomPreset).outputFormat === 'string',
+            )
+            .slice(0, 12);
+          localStorage.setItem('klipfoto_custom_presets', JSON.stringify(validPresets));
+        }
+        if (Array.isArray(parsed.history)) {
+          const validHistory = parsed.history
+            .filter(
+              (h): h is HistoryRecord =>
+                Boolean(h) &&
+                typeof h === 'object' &&
+                typeof (h as HistoryRecord).id === 'string' &&
+                ((h as HistoryRecord).kind === 'video' ||
+                  (h as HistoryRecord).kind === 'audio' ||
+                  (h as HistoryRecord).kind === 'photo') &&
+                typeof (h as HistoryRecord).outputName === 'string' &&
+                typeof (h as HistoryRecord).outputSize === 'number',
+            )
+            .slice(0, 60)
+            .map((h) => ({...h, hasBlob: false}));
+          setHistory(validHistory);
+        }
+        showToast(activeT.backupImportedToast);
+      } catch {
+        showToast(activeT.backupInvalidToast);
+      }
+    },
+    [setThemePref, showToast],
+  );
 
   const handleClearCompleted = useCallback(() => {
     setJobs((prev) => {
       prev.forEach((j) => {
-        if ((j.status === 'completed' || j.status === 'error') && j.outputUrl) {
-          URL.revokeObjectURL(j.outputUrl);
+        if (j.status === 'completed' || j.status === 'error') {
+          if (j.outputUrl) URL.revokeObjectURL(j.outputUrl);
+          sourceFilesByJobRef.current.delete(j.id);
         }
       });
       return prev.filter((j) => j.status !== 'completed' && j.status !== 'error');
@@ -646,8 +790,10 @@ export default function App() {
   const handleRemoveJob = useCallback((id: string) => {
     queueFilesRef.current.delete(id);
     queueSubtitlesRef.current.delete(id);
+    queueBgAudioRef.current.delete(id);
     queueMergeFilesRef.current.delete(id);
     queueOutputBasesRef.current.delete(id);
+    sourceFilesByJobRef.current.delete(id);
     setJobs((prev) => {
       const found = prev.find((j) => j.id === id);
       if (found?.outputUrl) URL.revokeObjectURL(found.outputUrl);
@@ -809,6 +955,7 @@ export default function App() {
             incomingFile={incomingConverterFile}
             onConsumeIncomingFile={() => setIncomingConverterFile(null)}
             onSendFrameToPhoto={handleSendFrameToPhoto}
+            onGetSourceFile={handleGetSourceFile}
             onQuickNavigate={handleQuickNavigate}
             onEnableNotifications={handleEnableNotifications}
             onEnqueueFiles={handleEnqueueFiles}
@@ -839,6 +986,8 @@ export default function App() {
             onConsumeIncomingFile={() => setIncomingPhotoFile(null)}
             openBatchToken={openBatchPhotoToken}
             onConsumeOpenBatch={() => setOpenBatchPhotoToken(null)}
+            openCollageToken={openCollagePhotoToken}
+            onConsumeOpenCollage={() => setOpenCollagePhotoToken(null)}
             onRecordHistory={recordHistory}
             onToast={showToast}
           />
@@ -931,6 +1080,8 @@ export default function App() {
         onChangeLang={setLang}
         notificationStatus={notificationStatus}
         onEnableNotifications={handleEnableNotifications}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
       />
 
       {/* Notification Permission Recovery Modal */}

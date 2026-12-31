@@ -4,8 +4,10 @@ import {Mp3Encoder} from '@breezystack/lamejs';
 import type {
   AspectRatioOption,
   AudioBitrateOption,
+  BgAudioMode,
   CompressionPreset,
   CropFitMode,
+  MergeTransitionType,
   OutputFormat,
   ResolutionOption,
   SpeedOption,
@@ -32,6 +34,12 @@ export interface ConversionRequest {
   speed?: SpeedOption;
   watermark?: WatermarkConfig;
   subtitleFile?: File;
+  bgAudioFile?: File;
+  bgAudioMode?: BgAudioMode;
+  originalVolume?: number; // 0..1.5
+  bgAudioVolume?: number; // 0..1.5
+  fadeInSec?: number; // 0..5
+  fadeOutSec?: number; // 0..5
   srcWidth?: number;
   srcHeight?: number;
   onStatus: (status: 'loading_engine' | 'converting', detail?: string) => void;
@@ -113,6 +121,31 @@ function getCrf(preset: CompressionPreset): string {
 function floatToInt16(sample: number): number {
   const s = Math.max(-1, Math.min(1, sample));
   return s < 0 ? s * 0x8000 : s * 0x7fff;
+}
+
+function probeMediaDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const isAudio = file.type.startsWith('audio/');
+    const el = document.createElement(isAudio ? 'audio' : 'video');
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const done = (val: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      el.src = '';
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(val) && val > 0 ? val : 0);
+    };
+    const timer = window.setTimeout(() => done(0), 4000);
+    el.preload = 'metadata';
+    el.muted = true;
+    el.onloadedmetadata = () => done(el.duration || 0);
+    el.onerror = () => done(0);
+    el.src = url;
+  });
 }
 
 function loadImageElement(src: string): Promise<HTMLImageElement | null> {
@@ -363,10 +396,29 @@ async function extractMp3Locally(req: ConversionRequest): Promise<ConversionResu
   const leftData = audioBuffer.getChannelData(0);
   const rightData = channels > 1 ? audioBuffer.getChannelData(1) : leftData;
 
-  const totalSamples = leftData.length;
-  if (totalSamples === 0) {
+  const fullSamples = leftData.length;
+  if (fullSamples === 0) {
     throw new Error('Audio track is empty.');
   }
+  const fullDuration = fullSamples / sampleRate;
+  const trimStartSec = Math.max(0, Math.min(fullDuration - 0.1, req.trimStart ?? 0));
+  const trimEndSec =
+    typeof req.trimEnd === 'number' && req.trimEnd > trimStartSec + 0.1
+      ? Math.min(fullDuration, req.trimEnd)
+      : fullDuration;
+  const startSample = Math.max(0, Math.min(fullSamples - 1, Math.floor(trimStartSec * sampleRate)));
+  const endSample = Math.max(startSample + 1, Math.min(fullSamples, Math.floor(trimEndSec * sampleRate)));
+  const totalSamples = endSample - startSample;
+
+  const fadeInSamples = Math.min(
+    Math.floor(totalSamples * 0.45),
+    Math.max(0, Math.floor((req.fadeInSec ?? 0) * sampleRate)),
+  );
+  const fadeOutSamples = Math.min(
+    Math.floor(totalSamples * 0.45),
+    Math.max(0, Math.floor((req.fadeOutSec ?? 0) * sampleRate)),
+  );
+
   const blockSize = 1152;
   const chunks: Uint8Array[] = [];
 
@@ -376,9 +428,18 @@ async function extractMp3Locally(req: ConversionRequest): Promise<ConversionResu
   for (let i = 0; i < totalSamples; i += blockSize) {
     const end = Math.min(blockSize, totalSamples - i);
     for (let j = 0; j < end; j++) {
-      leftChunk[j] = floatToInt16(leftData[i + j]);
+      const localIdx = i + j;
+      let gain = 1;
+      if (fadeInSamples > 0 && localIdx < fadeInSamples) {
+        gain *= localIdx / fadeInSamples;
+      }
+      if (fadeOutSamples > 0 && localIdx > totalSamples - fadeOutSamples) {
+        gain *= Math.max(0, (totalSamples - localIdx) / fadeOutSamples);
+      }
+      const srcIdx = startSample + localIdx;
+      leftChunk[j] = floatToInt16(leftData[srcIdx] * gain);
       if (channels > 1) {
-        rightChunk[j] = floatToInt16(rightData[i + j]);
+        rightChunk[j] = floatToInt16(rightData[srcIdx] * gain);
       }
     }
 
@@ -690,21 +751,37 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
   const outName = `out_${unique}.${req.outputFormat}`;
   const wmName = `wm_${unique}.png`;
   const isAudioInput = req.file.type.startsWith('audio/');
+  const wantsBgAudio =
+    Boolean(req.bgAudioFile) &&
+    req.outputFormat !== 'mp3' &&
+    req.outputFormat !== 'gif' &&
+    !isAudioInput;
+  const rawBgExt =
+    req.bgAudioFile && req.bgAudioFile.name.includes('.')
+      ? req.bgAudioFile.name.slice(req.bgAudioFile.name.lastIndexOf('.'))
+      : '';
+  const bgExt = /^\.[a-z0-9]{1,5}$/i.test(rawBgExt) ? rawBgExt.toLowerCase() : '.mp3';
+  const bgName = `bg_${unique}${bgExt}`;
   let hasWatermarkFile = false;
+  let hasBgAudioFile = false;
 
   try {
     req.onStatus('converting');
     await ff.writeFile(inputName, await fetchFile(req.file));
 
-    const args: string[] = [];
     const hasTrimStart = typeof req.trimStart === 'number' && req.trimStart > 0.05;
     const hasTrimEnd =
       typeof req.trimEnd === 'number' && req.trimEnd > (hasTrimStart ? req.trimStart! : 0) + 0.1;
 
+    const inputArgs: string[] = [];
     if (hasTrimStart) {
-      args.push('-ss', req.trimStart!.toFixed(2));
+      inputArgs.push('-ss', req.trimStart!.toFixed(2));
     }
-    args.push('-i', inputName);
+    inputArgs.push('-i', inputName);
+
+    let nextInputIndex = 1;
+    let wmInputIndex = -1;
+    let bgInputIndex = -1;
 
     const wantsWm =
       req.outputFormat !== 'mp3' &&
@@ -728,18 +805,20 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
       const pngBytes = await renderWatermarkOverlayPng(req.watermark, geo.outW, geo.outH);
       if (pngBytes) {
         await ff.writeFile(wmName, pngBytes);
-        args.push('-i', wmName);
+        inputArgs.push('-i', wmName);
+        wmInputIndex = nextInputIndex++;
         hasWatermarkFile = true;
       }
     }
 
-    if (hasTrimEnd) {
-      const clipLen = req.trimEnd! - (hasTrimStart ? req.trimStart! : 0);
-      if (clipLen > 0.1) {
-        args.push('-t', clipLen.toFixed(2));
-      }
+    if (wantsBgAudio && req.bgAudioFile) {
+      await ff.writeFile(bgName, await fetchFile(req.bgAudioFile));
+      inputArgs.push('-stream_loop', '-1', '-i', bgName);
+      bgInputIndex = nextInputIndex++;
+      hasBgAudioFile = true;
     }
 
+    const trimClipLen = hasTrimEnd ? req.trimEnd! - (hasTrimStart ? req.trimStart! : 0) : 0;
     const speed = req.speed && req.speed >= 0.5 && req.speed <= 2 ? req.speed : 1;
     const aspectRatio = req.aspectRatio || 'original';
     const targetRatio = parseAspectRatio(aspectRatio);
@@ -747,150 +826,211 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
     const fx = Math.max(0, Math.min(1, req.cropOffsetX ?? 0.5)).toFixed(3);
     const fy = Math.max(0, Math.min(1, req.cropOffsetY ?? 0.5)).toFixed(3);
 
-    if (req.outputFormat === 'mp3') {
-      if (speed !== 1) {
-        args.push('-af', `atempo=${speed}`);
+    const buildAudioFadeFilters = async (baseSpeed: number): Promise<string[]> => {
+      const af: string[] = [];
+      if (baseSpeed !== 1) af.push(`atempo=${baseSpeed}`);
+      const fadeIn = Math.max(0, Math.min(10, req.fadeInSec ?? 0));
+      const fadeOut = Math.max(0, Math.min(10, req.fadeOutSec ?? 0));
+      if (fadeIn > 0.05) {
+        af.push(`afade=t=in:st=0:d=${fadeIn.toFixed(2)}`);
       }
-      args.push('-vn', '-acodec', 'libmp3lame', '-b:a', `${req.audioBitrate}k`, '-ar', '44100', outName);
-    } else if (isAudioInput) {
-      if (speed !== 1) {
-        args.push('-af', `atempo=${speed}`);
-      }
-      args.push('-vn', '-c:a', req.outputFormat === 'webm' ? 'libvorbis' : 'aac', '-b:a', '128k', outName);
-    } else {
-      const crf = getCrf(req.compression);
-      const scaleHeight =
-        req.compression === 'whatsapp' && req.resolution === 'original'
-          ? '720'
-          : req.resolution !== 'original'
-            ? req.resolution
-            : null;
-
-      const vfParts: string[] = [];
-
-      if (targetRatio) {
-        const ar = targetRatio.toFixed(6);
-        if (cropMode === 'fill') {
-          const cropW = `trunc(if(gt(iw/ih\\,${ar})\\,ih*${ar}\\,iw)/2)*2`;
-          const cropH = `trunc(if(gt(iw/ih\\,${ar})\\,ih\\,iw/${ar})/2)*2`;
-          const cropX = `trunc(if(gt(iw/ih\\,${ar})\\,(iw-trunc(ih*${ar}/2)*2)*${fx}\\,0))`;
-          const cropY = `trunc(if(gt(iw/ih\\,${ar})\\,0\\,(ih-trunc(iw/${ar}/2)*2)*${fy}))`;
-          vfParts.push(`crop=${cropW}:${cropH}:${cropX}:${cropY}`);
-          if (scaleHeight) {
-            vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
-          }
-        } else {
-          // Fit / letterbox using precomputed even output dimensions to avoid giant padding frames
-          const fitGeo = computeAspectGeometry(
-            req.srcWidth || 1280,
-            req.srcHeight || 720,
-            aspectRatio,
-            'fit',
-            0.5,
-            0.5,
-            req.resolution,
-            req.compression === 'whatsapp',
-          );
-          vfParts.push(
-            `scale=${fitGeo.outW}:${fitGeo.outH}:force_original_aspect_ratio=decrease`,
-            `pad=${fitGeo.outW}:${fitGeo.outH}:(ow-iw)/2:(oh-ih)/2:black`,
-          );
+      if (fadeOut > 0.05) {
+        const rawDur = trimClipLen > 0.1 ? trimClipLen : await probeMediaDuration(req.file);
+        const effDur = rawDur > 0 ? Math.max(0.2, (hasTrimStart && trimClipLen <= 0.1 ? rawDur - req.trimStart! : rawDur) / baseSpeed) : 0;
+        if (effDur > fadeOut + 0.05) {
+          af.push(`afade=t=out:st=${Math.max(0, effDur - fadeOut).toFixed(2)}:d=${fadeOut.toFixed(2)}`);
         }
-      } else if (scaleHeight) {
-        vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
-      } else if (req.outputFormat !== 'webm') {
-        // libx264 requires even width/height (e.g. odd screen-recording sizes)
-        vfParts.push("scale='trunc(iw/2)*2:trunc(ih/2)*2'");
+      }
+      return af;
+    };
+
+    const runWithArgs = async (includeOriginalAudioForMix: boolean): Promise<number> => {
+      const args: string[] = [...inputArgs];
+      if (trimClipLen > 0.1) {
+        args.push('-t', trimClipLen.toFixed(2));
       }
 
-      if (speed !== 1) {
-        vfParts.push(`setpts=${(1 / speed).toFixed(4)}*PTS`);
-      }
+      if (req.outputFormat === 'mp3') {
+        const af = await buildAudioFadeFilters(speed);
+        if (af.length > 0) args.push('-af', af.join(','));
+        args.push('-vn', '-acodec', 'libmp3lame', '-b:a', `${req.audioBitrate}k`, '-ar', '44100', outName);
+      } else if (isAudioInput) {
+        const af = await buildAudioFadeFilters(speed);
+        if (af.length > 0) args.push('-af', af.join(','));
+        args.push('-vn', '-c:a', req.outputFormat === 'webm' ? 'libvorbis' : 'aac', '-b:a', '128k', outName);
+      } else {
+        const crf = getCrf(req.compression);
+        const scaleHeight =
+          req.compression === 'whatsapp' && req.resolution === 'original'
+            ? '720'
+            : req.resolution !== 'original'
+              ? req.resolution
+              : null;
 
-      if (req.outputFormat === 'gif') {
-        // Palette-optimized lightweight GIF (max 480px wide, 12fps, muted)
-        const gifParts = [...vfParts];
+        const vfParts: string[] = [];
+
+        if (targetRatio) {
+          const ar = targetRatio.toFixed(6);
+          if (cropMode === 'fill') {
+            const cropW = `trunc(if(gt(iw/ih\\,${ar})\\,ih*${ar}\\,iw)/2)*2`;
+            const cropH = `trunc(if(gt(iw/ih\\,${ar})\\,ih\\,iw/${ar})/2)*2`;
+            const cropX = `trunc(if(gt(iw/ih\\,${ar})\\,(iw-trunc(ih*${ar}/2)*2)*${fx}\\,0))`;
+            const cropY = `trunc(if(gt(iw/ih\\,${ar})\\,0\\,(ih-trunc(iw/${ar}/2)*2)*${fy}))`;
+            vfParts.push(`crop=${cropW}:${cropH}:${cropX}:${cropY}`);
+            if (scaleHeight) {
+              vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
+            }
+          } else {
+            const fitGeo = computeAspectGeometry(
+              req.srcWidth || 1280,
+              req.srcHeight || 720,
+              aspectRatio,
+              'fit',
+              0.5,
+              0.5,
+              req.resolution,
+              req.compression === 'whatsapp',
+            );
+            vfParts.push(
+              `scale=${fitGeo.outW}:${fitGeo.outH}:force_original_aspect_ratio=decrease`,
+              `pad=${fitGeo.outW}:${fitGeo.outH}:(ow-iw)/2:(oh-ih)/2:black`,
+            );
+          }
+        } else if (scaleHeight) {
+          vfParts.push(`scale=-2:'min(${scaleHeight},ih)'`);
+        } else if (req.outputFormat !== 'webm') {
+          vfParts.push("scale='trunc(iw/2)*2:trunc(ih/2)*2'");
+        }
+
         if (speed !== 1) {
-          // speed already pushed below if not handled; handle once cleanly here
+          vfParts.push(`setpts=${(1 / speed).toFixed(4)}*PTS`);
         }
-        gifParts.push('fps=12', "scale='min(480,iw)':-1:flags=lanczos");
-        if (hasWatermarkFile && req.watermark) {
-          const pos = req.watermark.position;
-          const margin = 12;
-          const ox = pos.includes('left') ? `${margin}` : `W-w-${margin}`;
-          const oy = pos.includes('top') ? `${margin}` : `H-h-${margin}`;
-          args.push(
-            '-filter_complex',
-            `[0:v]${gifParts.join(',')}[vg0];[vg0][1:v]overlay=${ox}:${oy},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
-          );
-        } else {
-          args.push(
-            '-vf',
-            `${gifParts.join(',')},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
-          );
-        }
-        args.push('-loop', '0', '-an', outName);
-      } else {
-        if (hasWatermarkFile && req.watermark) {
-          const pos = req.watermark.position;
-          const margin = 20;
-          const ox = pos.includes('left') ? `${margin}` : `W-w-${margin}`;
-          const oy = pos.includes('top') ? `${margin}` : `H-h-${margin}`;
-          const baseChain = vfParts.length > 0 ? `[0:v]${vfParts.join(',')}[v0];` : '[0:v]null[v0];';
-          args.push('-filter_complex', `${baseChain}[v0][1:v]overlay=${ox}:${oy}[vout]`, '-map', '[vout]');
-          if (!req.muteAudio) {
-            args.push('-map', '0:a?');
+
+        if (req.outputFormat === 'gif') {
+          const gifParts = [...vfParts, 'fps=12', "scale='min(480,iw)':-1:flags=lanczos"];
+          if (hasWatermarkFile && req.watermark && wmInputIndex >= 0) {
+            const pos = req.watermark.position;
+            const margin = 12;
+            const ox = pos.includes('left') ? `${margin}` : `W-w-${margin}`;
+            const oy = pos.includes('top') ? `${margin}` : `H-h-${margin}`;
+            args.push(
+              '-filter_complex',
+              `[0:v]${gifParts.join(',')}[vg0];[vg0][${wmInputIndex}:v]overlay=${ox}:${oy},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
+            );
+          } else {
+            args.push(
+              '-vf',
+              `${gifParts.join(',')},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
+            );
           }
-        } else if (vfParts.length > 0) {
-          args.push('-vf', vfParts.join(','));
-        }
+          args.push('-loop', '0', '-an', outName);
+        } else {
+          const filterChains: string[] = [];
+          let videoMap = '0:v';
+          let audioMap: string | null = null;
+          let useShortest = false;
 
-        if (speed !== 1 && !req.muteAudio) {
-          args.push('-af', `atempo=${speed}`);
+          if (hasWatermarkFile && req.watermark && wmInputIndex >= 0) {
+            const pos = req.watermark.position;
+            const margin = 20;
+            const ox = pos.includes('left') ? `${margin}` : `W-w-${margin}`;
+            const oy = pos.includes('top') ? `${margin}` : `H-h-${margin}`;
+            const baseChain = vfParts.length > 0 ? `[0:v]${vfParts.join(',')}[v0]` : '[0:v]null[v0]';
+            filterChains.push(baseChain, `[v0][${wmInputIndex}:v]overlay=${ox}:${oy}[vout]`);
+            videoMap = '[vout]';
+          } else if (vfParts.length > 0) {
+            if (hasBgAudioFile) {
+              filterChains.push(`[0:v]${vfParts.join(',')}[vout]`);
+              videoMap = '[vout]';
+            } else {
+              args.push('-vf', vfParts.join(','));
+            }
+          }
+
+          if (hasBgAudioFile && bgInputIndex >= 0) {
+            const bgMode = req.bgAudioMode || 'mix';
+            const bgVol = Math.max(0, Math.min(1.5, req.bgAudioVolume ?? 0.6)).toFixed(2);
+            const origVol = Math.max(0, Math.min(1.5, req.originalVolume ?? 1)).toFixed(2);
+            useShortest = true;
+
+            if (bgMode === 'replace' || req.muteAudio || !includeOriginalAudioForMix) {
+              filterChains.push(`[${bgInputIndex}:a]volume=${bgVol}[aout]`);
+              audioMap = '[aout]';
+            } else {
+              const speedPart = speed !== 1 ? `,atempo=${speed}` : '';
+              filterChains.push(
+                `[0:a]volume=${origVol}${speedPart}[a0]`,
+                `[${bgInputIndex}:a]volume=${bgVol}[a1]`,
+                `[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+              );
+              audioMap = '[aout]';
+            }
+          }
+
+          if (filterChains.length > 0) {
+            args.push('-filter_complex', filterChains.join(';'), '-map', videoMap);
+            if (audioMap) {
+              args.push('-map', audioMap);
+            } else if (!req.muteAudio) {
+              args.push('-map', '0:a?');
+            }
+          } else if (speed !== 1 && !req.muteAudio) {
+            args.push('-af', `atempo=${speed}`);
+          }
+
+          if (useShortest) {
+            args.push('-shortest');
+          }
+
+          if (req.outputFormat === 'webm') {
+            args.push(
+              '-c:v',
+              'libvpx',
+              '-b:v',
+              req.compression === 'high' ? '2500k' : req.compression === 'balanced' ? '1400k' : '750k',
+              '-crf',
+              crf,
+            );
+            if (req.muteAudio && !hasBgAudioFile) {
+              args.push('-an');
+            } else {
+              args.push('-c:a', 'libvorbis', '-b:a', '128k');
+            }
+            args.push(outName);
+          } else {
+            args.push(
+              '-c:v',
+              'libx264',
+              '-preset',
+              'ultrafast',
+              '-crf',
+              crf,
+              '-pix_fmt',
+              'yuv420p',
+            );
+            if (req.muteAudio && !hasBgAudioFile) {
+              args.push('-an');
+            } else {
+              args.push('-c:a', 'aac', '-b:a', req.compression === 'whatsapp' ? '96k' : '128k');
+            }
+            if (req.outputFormat === 'mp4' || req.outputFormat === 'mov') {
+              args.push('-movflags', '+faststart');
+            }
+            args.push(outName);
+          }
         }
       }
 
-      if (req.outputFormat === 'gif') {
-        // Already finalized above
-      } else if (req.outputFormat === 'webm') {
-        args.push(
-          '-c:v',
-          'libvpx',
-          '-b:v',
-          req.compression === 'high' ? '2500k' : req.compression === 'balanced' ? '1400k' : '750k',
-          '-crf',
-          crf,
-        );
-        if (req.muteAudio) {
-          args.push('-an');
-        } else {
-          args.push('-c:a', 'libvorbis', '-b:a', '128k');
-        }
-        args.push(outName);
-      } else {
-        args.push(
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          crf,
-          '-pix_fmt',
-          'yuv420p',
-        );
-        if (req.muteAudio) {
-          args.push('-an');
-        } else {
-          args.push('-c:a', 'aac', '-b:a', req.compression === 'whatsapp' ? '96k' : '128k');
-        }
-        if (req.outputFormat === 'mp4' || req.outputFormat === 'mov') {
-          args.push('-movflags', '+faststart');
-        }
-        args.push(outName);
-      }
+      return ff.exec(args);
+    };
+
+    let exitCode = await runWithArgs(true);
+    if (exitCode !== 0 && hasBgAudioFile && (req.bgAudioMode || 'mix') === 'mix') {
+      // Source video may not have an audio stream; retry using background audio only
+      activeProgress = 0;
+      await ff.deleteFile(outName).catch(() => {});
+      exitCode = await runWithArgs(false);
     }
-
-    const exitCode = await ff.exec(args);
     if (exitCode !== 0) {
       throw new Error(`FFmpeg exited with code ${exitCode}`);
     }
@@ -917,6 +1057,9 @@ async function convertWithFFmpeg(req: ConversionRequest): Promise<ConversionResu
     await ff.deleteFile(outName).catch(() => {});
     if (hasWatermarkFile) {
       await ff.deleteFile(wmName).catch(() => {});
+    }
+    if (hasBgAudioFile) {
+      await ff.deleteFile(bgName).catch(() => {});
     }
   }
 }
@@ -954,7 +1097,7 @@ export async function runMediaConversion(req: ConversionRequest): Promise<Conver
 
 /**
  * Merge 2+ video files into a single MP4 via FFmpeg WASM.
- * Normalizes resolution and framerate; falls back to video-only concat if any clip lacks audio.
+ * Supports smooth xfade/acrossfade transitions with automatic duration probing and safe concat fallback.
  */
 export async function mergeVideosToMp4(
   files: File[],
@@ -962,6 +1105,8 @@ export async function mergeVideosToMp4(
     resolution: ResolutionOption;
     compression: CompressionPreset;
     muteAudio?: boolean;
+    transition?: MergeTransitionType;
+    transitionDuration?: number;
     onStatus: (status: 'loading_engine' | 'converting', detail?: string) => void;
     onProgress: (progress: number) => void;
   },
@@ -996,6 +1141,18 @@ export async function mergeVideosToMp4(
     const targetW = Math.round((targetH * 16) / 9 / 2) * 2;
     const crf = getCrf(opts.compression);
 
+    const requestedTransition: MergeTransitionType = opts.transition || 'none';
+    const durations =
+      requestedTransition !== 'none'
+        ? await Promise.all(files.map((f) => probeMediaDuration(f)))
+        : [];
+    const validDurations = durations.length === files.length && durations.every((d) => d > 0.6);
+    const minDur = validDurations ? Math.min(...durations) : 0;
+    const transDur = validDurations
+      ? Math.max(0.25, Math.min(opts.transitionDuration ?? 0.8, minDur * 0.4))
+      : 0;
+    const canUseXfade = requestedTransition !== 'none' && validDurations && transDur >= 0.25;
+
     const inputArgs: string[] = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
@@ -1011,12 +1168,89 @@ export async function mergeVideosToMp4(
     const scaleChains = files
       .map(
         (_, i) =>
-          `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${i}]`,
+          `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p,settb=AVTB[v${i}]`,
       )
       .join(';');
 
+    const runXfade = async (includeAudio: boolean): Promise<number> => {
+      activeProgress = 20;
+      await ff.deleteFile(outName).catch(() => {});
+
+      const vFilters: string[] = [scaleChains];
+      let prevV = 'v0';
+      let cumulative = durations[0];
+
+      for (let i = 1; i < files.length; i++) {
+        const offset = Math.max(0.1, cumulative - transDur);
+        const outV = i === files.length - 1 ? 'vout' : `vx${i}`;
+        vFilters.push(
+          `[${prevV}][v${i}]xfade=transition=${requestedTransition}:duration=${transDur.toFixed(2)}:offset=${offset.toFixed(2)}[${outV}]`,
+        );
+        prevV = outV;
+        cumulative = offset + durations[i];
+      }
+
+      if (includeAudio) {
+        const aNorm = files
+          .map((_, i) => `[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`)
+          .join(';');
+        vFilters.push(aNorm);
+        let prevA = 'a0';
+        for (let i = 1; i < files.length; i++) {
+          const outA = i === files.length - 1 ? 'aout' : `ax${i}`;
+          vFilters.push(`[${prevA}][a${i}]acrossfade=d=${transDur.toFixed(2)}:c1=tri:c2=tri[${outA}]`);
+          prevA = outA;
+        }
+        return ff.exec([
+          ...inputArgs,
+          '-filter_complex',
+          vFilters.join(';'),
+          '-map',
+          '[vout]',
+          '-map',
+          '[aout]',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          crf,
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-movflags',
+          '+faststart',
+          outName,
+        ]);
+      }
+
+      return ff.exec([
+        ...inputArgs,
+        '-filter_complex',
+        vFilters.join(';'),
+        '-map',
+        '[vout]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        crf,
+        '-pix_fmt',
+        'yuv420p',
+        '-an',
+        '-movflags',
+        '+faststart',
+        outName,
+      ]);
+    };
+
     const runConcat = async (includeAudio: boolean): Promise<number> => {
       activeProgress = 20;
+      await ff.deleteFile(outName).catch(() => {});
       if (includeAudio) {
         const audioChains = files
           .map((_, i) => `[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`)
@@ -1068,10 +1302,19 @@ export async function mergeVideosToMp4(
       ]);
     };
 
-    let exitCode = await runConcat(!opts.muteAudio);
-    if (exitCode !== 0 && !opts.muteAudio) {
-      // Retry without audio track when one of the source clips has no audio stream
-      exitCode = await runConcat(false);
+    let exitCode = -1;
+    if (canUseXfade) {
+      exitCode = await runXfade(!opts.muteAudio);
+      if (exitCode !== 0 && !opts.muteAudio) {
+        // Retry transition without audio if any source clip lacks audio
+        exitCode = await runXfade(false);
+      }
+    }
+    if (exitCode !== 0) {
+      exitCode = await runConcat(!opts.muteAudio);
+      if (exitCode !== 0 && !opts.muteAudio) {
+        exitCode = await runConcat(false);
+      }
     }
     if (exitCode !== 0) {
       throw new Error(`FFmpeg merge exited with code ${exitCode}`);

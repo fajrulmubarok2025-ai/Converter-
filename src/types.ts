@@ -70,6 +70,19 @@ export interface SelectedVideoItem {
   trimEnd?: number;
 }
 
+export type MergeTransitionType =
+  | 'none'
+  | 'fade'
+  | 'dissolve'
+  | 'wipeleft'
+  | 'wiperight'
+  | 'slideleft'
+  | 'slideright'
+  | 'circleopen'
+  | 'zoomin';
+
+export type BgAudioMode = 'mix' | 'replace';
+
 export interface ConversionJob {
   id: string;
   fileName: string;
@@ -92,6 +105,14 @@ export interface ConversionJob {
   subtitleFileName?: string;
   isMergeJob?: boolean;
   mergeCount?: number;
+  mergeTransition?: MergeTransitionType;
+  mergeTransitionDuration?: number;
+  bgAudioFileName?: string;
+  bgAudioMode?: BgAudioMode;
+  originalVolume?: number;
+  bgAudioVolume?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
   srcWidth?: number;
   srcHeight?: number;
   status: 'queued' | 'loading_engine' | 'converting' | 'completed' | 'error';

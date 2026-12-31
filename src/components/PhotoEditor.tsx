@@ -7,6 +7,7 @@ import {
   FlipVertical,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   MessageCircle,
   Palette,
   Plus,
@@ -52,6 +53,7 @@ import {
   stripExtension,
 } from '../utils/mediaUtils';
 import {BatchPhotoModal} from './BatchPhotoModal';
+import {CollageModal} from './CollageModal';
 
 interface PhotoEditorProps {
   t: TranslationKeys;
@@ -59,6 +61,8 @@ interface PhotoEditorProps {
   onConsumeIncomingFile?: () => void;
   openBatchToken?: number | null;
   onConsumeOpenBatch?: () => void;
+  openCollageToken?: number | null;
+  onConsumeOpenCollage?: () => void;
   onRecordHistory: (item: HistoryRecord, blob?: Blob) => void;
   onToast: (msg: string) => void;
 }
@@ -115,6 +119,8 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   onConsumeIncomingFile,
   openBatchToken,
   onConsumeOpenBatch,
+  openCollageToken,
+  onConsumeOpenCollage,
   onRecordHistory,
   onToast,
 }) => {
@@ -145,9 +151,11 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
   const [targetSize, setTargetSize] = useState<TargetSizeId>('auto');
   const [isExporting, setIsExporting] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [collageOpen, setCollageOpen] = useState(false);
   const [wmRenderTick, setWmRenderTick] = useState(0);
   const lastIncomingTokenRef = useRef<number | null>(null);
   const lastBatchTokenRef = useRef<number | null>(null);
+  const lastCollageTokenRef = useRef<number | null>(null);
 
   // Drag state for layers, blur regions, or crop box
   const dragRef = useRef<{
@@ -314,6 +322,14 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
     onConsumeOpenBatch?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openBatchToken]);
+
+  useEffect(() => {
+    if (!openCollageToken || lastCollageTokenRef.current === openCollageToken) return;
+    lastCollageTokenRef.current = openCollageToken;
+    setCollageOpen(true);
+    onConsumeOpenCollage?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCollageToken]);
 
   useEffect(() => {
     const dataUrl = present.watermark?.type === 'image' ? present.watermark.imageDataUrl : undefined;
@@ -933,6 +949,14 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
               <Layers className="w-4 h-4" />
               <span>{t.batchPhotoBtn}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setCollageOpen(true)}
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FFFDF9] dark:bg-[#141A29] text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336] transition-colors cursor-pointer"
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span>{t.collageBtn}</span>
+            </button>
           </div>
 
           {/* Sample photos */}
@@ -982,6 +1006,13 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                   ? 2 * 1024 * 1024
                   : null
           }
+          onRecordHistory={onRecordHistory}
+          onToast={onToast}
+        />
+        <CollageModal
+          open={collageOpen}
+          onClose={() => setCollageOpen(false)}
+          t={t}
           onRecordHistory={onRecordHistory}
           onToast={onToast}
         />
@@ -1068,6 +1099,14 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
           >
             <Layers className="w-4 h-4" />
             <span className="hidden sm:inline">{t.batchPhotoBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCollageOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[#8A6028]/24 dark:border-[#DFB365]/24 bg-[#FBF4E6] dark:bg-[#192136] text-xs sm:text-sm font-semibold text-[#7F5318] dark:text-[#DFB365] cursor-pointer whitespace-nowrap"
+          >
+            <LayoutGrid className="w-4 h-4" />
+            <span className="hidden sm:inline">{t.collageBtn}</span>
           </button>
         </div>
 
@@ -2332,6 +2371,13 @@ export const PhotoEditor: React.FC<PhotoEditorProps> = ({
                 ? 2 * 1024 * 1024
                 : null
         }
+        onRecordHistory={onRecordHistory}
+        onToast={onToast}
+      />
+      <CollageModal
+        open={collageOpen}
+        onClose={() => setCollageOpen(false)}
+        t={t}
         onRecordHistory={onRecordHistory}
         onToast={onToast}
       />

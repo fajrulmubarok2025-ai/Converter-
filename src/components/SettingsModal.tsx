@@ -1,5 +1,5 @@
-import React from 'react';
-import {Bell, Globe, Monitor, Moon, Sun, X} from 'lucide-react';
+import React, {useRef} from 'react';
+import {Bell, Download, Globe, Monitor, Moon, Sun, Upload, X} from 'lucide-react';
 import type {LanguageCode, ThemePreference} from '../types';
 import {LANGUAGE_OPTIONS, type TranslationKeys} from '../i18n';
 import type {NotificationStatus} from '../utils/mediaUtils';
@@ -14,6 +14,8 @@ interface SettingsModalProps {
   onChangeLang: (lang: LanguageCode) => void;
   notificationStatus: NotificationStatus;
   onEnableNotifications: () => Promise<void>;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -26,7 +28,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeLang,
   notificationStatus,
   onEnableNotifications,
+  onExportBackup,
+  onImportBackup,
 }) => {
+  const backupInputRef = useRef<HTMLInputElement>(null);
   if (!open) return null;
 
   const themeOptions: {value: ThemePreference; label: string; icon: React.ComponentType<{className?: string}>}[] = [
@@ -149,6 +154,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t.notifInAppFallbackBadge}
             </p>
           )}
+        </div>
+
+        {/* Backup & Restore settings/history JSON */}
+        <div className="space-y-2.5 pt-3 border-t border-[#8A6028]/12 dark:border-white/[0.08]">
+          <div>
+            <div className="text-sm font-semibold text-[#1E1610] dark:text-[#FAF4E8]">
+              {t.backupTitle}
+            </div>
+            <p className="text-xs text-[#685847] dark:text-[#A89F8F] mt-0.5">
+              {t.backupDesc}
+            </p>
+          </div>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="sr-only"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportBackup(f);
+              e.target.value = '';
+            }}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onExportBackup}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 bg-[#FBF4E6]/70 dark:bg-[#161D2F] text-xs font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#F3E9D8] dark:hover:bg-[#1D253B] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t.backupExportBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-[#8A6028]/20 dark:border-white/[0.12] text-xs font-semibold text-[#3B2E22] dark:text-[#E5DEC9] hover:bg-[#F5EFE3] dark:hover:bg-white/[0.06] cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t.backupImportBtn}</span>
+            </button>
+          </div>
         </div>
 
         <button

@@ -1,10 +1,13 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bell,
   BellOff,
   Bookmark,
   Camera,
   CheckCircle2,
+  Columns2,
   Crop,
   Download,
   FileAudio,
@@ -13,6 +16,7 @@ import {
   Gauge,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Link2,
   Merge,
   MessageCircle,
@@ -23,6 +27,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Upload,
@@ -34,10 +39,12 @@ import {
 import type {
   AspectRatioOption,
   AudioBitrateOption,
+  BgAudioMode,
   CompressionPreset,
   ConversionJob,
   CropFitMode,
   CustomPreset,
+  MergeTransitionType,
   OutputFormat,
   ResolutionOption,
   SelectedVideoItem,
@@ -66,6 +73,7 @@ import {
 import {loadWatermarkLogoDataUrl} from '../utils/logoLoader';
 import {parseSrt} from '../utils/srtParser';
 import {BatchCropModal} from './BatchCropModal';
+import {BeforeAfterModal} from './BeforeAfterModal';
 
 const CUSTOM_PRESETS_KEY = 'klipfoto_custom_presets';
 
@@ -76,7 +84,8 @@ interface VideoConverterProps {
   incomingFile?: {file: File; token: number} | null;
   onConsumeIncomingFile?: () => void;
   onSendFrameToPhoto?: (file: File) => void;
-  onQuickNavigate?: (intent: 'downloader' | 'batch_photo' | 'audio_playlist') => void;
+  onGetSourceFile?: (jobId: string) => File | undefined;
+  onQuickNavigate?: (intent: 'downloader' | 'batch_photo' | 'audio_playlist' | 'collage') => void;
   onEnableNotifications: () => Promise<void>;
   onEnqueueFiles: (
     items: SelectedVideoItem[],
@@ -93,6 +102,12 @@ interface VideoConverterProps {
       speed: SpeedOption;
       watermark?: WatermarkConfig;
       subtitleFile?: File;
+      bgAudioFile?: File;
+      bgAudioMode?: BgAudioMode;
+      originalVolume?: number;
+      bgAudioVolume?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
       outputBaseNames?: Record<string, string>;
     },
   ) => void;
@@ -102,6 +117,8 @@ interface VideoConverterProps {
       resolution: ResolutionOption;
       compression: CompressionPreset;
       muteAudio?: boolean;
+      transition?: MergeTransitionType;
+      transitionDuration?: number;
     },
   ) => void;
   onClearCompleted: () => void;
@@ -137,6 +154,7 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   incomingFile,
   onConsumeIncomingFile,
   onSendFrameToPhoto,
+  onGetSourceFile,
   onQuickNavigate,
   onEnableNotifications,
   onEnqueueFiles,
@@ -148,6 +166,9 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
+  const bgAudioInputRef = useRef<HTMLInputElement>(null);
+  const ringtoneAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ringtoneUrlRef = useRef<string | null>(null);
   const [selectedItems, setSelectedItems] = useState<SelectedVideoItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -189,6 +210,19 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [cropModalIndex, setCropModalIndex] = useState(0);
   const [previewJob, setPreviewJob] = useState<ConversionJob | null>(null);
+  const [compareJob, setCompareJob] = useState<ConversionJob | null>(null);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergeOrderIds, setMergeOrderIds] = useState<string[]>([]);
+  const [mergeTransition, setMergeTransition] = useState<MergeTransitionType>('fade');
+  const [mergeTransitionDuration, setMergeTransitionDuration] = useState<number>(0.8);
+  const [bgAudioFile, setBgAudioFile] = useState<File | null>(null);
+  const [bgAudioMode, setBgAudioMode] = useState<BgAudioMode>('mix');
+  const [originalVolume, setOriginalVolume] = useState<number>(100);
+  const [bgAudioVolume, setBgAudioVolume] = useState<number>(60);
+  const [fadeInSec, setFadeInSec] = useState<number>(0);
+  const [fadeOutSec, setFadeOutSec] = useState<number>(0);
+  const [ringtonePlaying, setRingtonePlaying] = useState(false);
+  const [audioPreviewDur, setAudioPreviewDur] = useState<number>(0);
   const lastIncomingTokenRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -199,12 +233,57 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
     }
   }, [customPresets]);
 
-  // Close preview modal if the job was removed/cleared
+  // Close preview/compare modal if the job was removed/cleared
   useEffect(() => {
     if (previewJob && !jobs.some((j) => j.id === previewJob.id)) {
       setPreviewJob(null);
     }
-  }, [jobs, previewJob]);
+    if (compareJob && !jobs.some((j) => j.id === compareJob.id)) {
+      setCompareJob(null);
+    }
+  }, [jobs, previewJob, compareJob]);
+
+  // Clean up ringtone preview audio on unmount or when selection changes
+  useEffect(() => {
+    return () => {
+      if (ringtoneAudioRef.current) {
+        ringtoneAudioRef.current.pause();
+        ringtoneAudioRef.current = null;
+      }
+      if (ringtoneUrlRef.current) {
+        URL.revokeObjectURL(ringtoneUrlRef.current);
+        ringtoneUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const primaryAudioItem = outputFormat === 'mp3' && selectedItems.length > 0 ? selectedItems[0] : null;
+  useEffect(() => {
+    if (!primaryAudioItem) {
+      setAudioPreviewDur(0);
+      if (ringtoneAudioRef.current) {
+        ringtoneAudioRef.current.pause();
+        setRingtonePlaying(false);
+      }
+      return;
+    }
+    if (primaryAudioItem.duration && primaryAudioItem.duration > 0) {
+      setAudioPreviewDur(primaryAudioItem.duration);
+      return;
+    }
+    const el = document.createElement(isAudioFile(primaryAudioItem.file) ? 'audio' : 'video');
+    const url = URL.createObjectURL(primaryAudioItem.file);
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => {
+      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      setAudioPreviewDur(dur);
+      URL.revokeObjectURL(url);
+    };
+    el.onerror = () => {
+      URL.revokeObjectURL(url);
+    };
+    el.src = url;
+  }, [primaryAudioItem?.id]);
 
   const compressionOptions: {value: CompressionPreset; label: string; desc: string; factor: number}[] = [
     {value: 'balanced', label: t.presetBalanced, desc: t.presetBalancedDesc, factor: 0.55},
@@ -471,16 +550,88 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       onToast(t.vcMergeNeedTwo);
       return;
     }
+    setMergeOrderIds(selectedVideoList.map((v) => v.id));
+    setMergeModalOpen(true);
+  };
+
+  const handleConfirmMerge = () => {
+    if (!onMergeVideos) return;
+    const ordered = mergeOrderIds
+      .map((id) => selectedVideoList.find((v) => v.id === id))
+      .filter((v): v is SelectedVideoItem => Boolean(v));
+    if (ordered.length < 2) {
+      onToast(t.vcMergeNeedTwo);
+      return;
+    }
     onMergeVideos(
-      selectedVideoList.map((v) => v.file),
-      {resolution, compression, muteAudio},
+      ordered.map((v) => v.file),
+      {
+        resolution,
+        compression,
+        muteAudio,
+        transition: mergeTransition,
+        transitionDuration: mergeTransitionDuration,
+      },
     );
-    onToast(t.vcMergeStarted.replace('{count}', String(selectedVideoList.length)));
+    onToast(t.vcMergeStarted.replace('{count}', String(ordered.length)));
+    setMergeModalOpen(false);
     setSelectedItems([]);
+  };
+
+  const handleMoveMergeClip = (idx: number, delta: -1 | 1) => {
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= mergeOrderIds.length) return;
+    setMergeOrderIds((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleToggleRingtonePreview = () => {
+    if (!primaryAudioItem) return;
+    if (ringtonePlaying && ringtoneAudioRef.current) {
+      ringtoneAudioRef.current.pause();
+      setRingtonePlaying(false);
+      return;
+    }
+    if (ringtoneAudioRef.current) {
+      ringtoneAudioRef.current.pause();
+    }
+    if (ringtoneUrlRef.current) {
+      URL.revokeObjectURL(ringtoneUrlRef.current);
+    }
+    const url = URL.createObjectURL(primaryAudioItem.file);
+    ringtoneUrlRef.current = url;
+    const audio = new Audio(url);
+    const startSec = primaryAudioItem.trimStart ?? 0;
+    const endSec =
+      primaryAudioItem.trimEnd && primaryAudioItem.trimEnd > startSec
+        ? primaryAudioItem.trimEnd
+        : audioPreviewDur;
+    audio.currentTime = startSec;
+    audio.ontimeupdate = () => {
+      if (endSec > startSec && audio.currentTime >= endSec) {
+        audio.pause();
+        setRingtonePlaying(false);
+      } else {
+        let vol = 1;
+        const elapsed = audio.currentTime - startSec;
+        const remain = endSec > startSec ? endSec - audio.currentTime : 999;
+        if (fadeInSec > 0 && elapsed < fadeInSec) vol = Math.min(vol, Math.max(0.05, elapsed / fadeInSec));
+        if (fadeOutSec > 0 && remain < fadeOutSec) vol = Math.min(vol, Math.max(0.05, remain / fadeOutSec));
+        audio.volume = Math.max(0, Math.min(1, vol));
+      }
+    };
+    audio.onended = () => setRingtonePlaying(false);
+    ringtoneAudioRef.current = audio;
+    audio.play().then(() => setRingtonePlaying(true)).catch(() => setRingtonePlaying(false));
   };
 
   const handleStart = async () => {
     if (selectedItems.length === 0) return;
+    const isVideoOut = outputFormat !== 'mp3' && outputFormat !== 'gif';
     onEnqueueFiles(selectedItems, {
       outputFormat,
       compression,
@@ -493,7 +644,13 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
       cropOffsetY: batchOffsetY,
       speed,
       watermark: outputFormat !== 'mp3' && hasActiveWatermark(watermark) ? watermark : undefined,
-      subtitleFile: outputFormat !== 'mp3' && outputFormat !== 'gif' ? subtitleFile || undefined : undefined,
+      subtitleFile: isVideoOut ? subtitleFile || undefined : undefined,
+      bgAudioFile: isVideoOut ? bgAudioFile || undefined : undefined,
+      bgAudioMode: isVideoOut && bgAudioFile ? bgAudioMode : undefined,
+      originalVolume: isVideoOut && bgAudioFile ? originalVolume / 100 : undefined,
+      bgAudioVolume: isVideoOut && bgAudioFile ? bgAudioVolume / 100 : undefined,
+      fadeInSec: outputFormat === 'mp3' && fadeInSec > 0 ? fadeInSec : undefined,
+      fadeOutSec: outputFormat === 'mp3' && fadeOutSec > 0 ? fadeOutSec : undefined,
     });
     setSelectedItems([]);
   };
@@ -738,6 +895,12 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             label: t.qaBatchPhoto,
             icon: Layers,
             onClick: () => onQuickNavigate?.('batch_photo'),
+          },
+          {
+            id: 'collage',
+            label: t.qaCollage,
+            icon: LayoutGrid,
+            onClick: () => onQuickNavigate?.('collage'),
           },
           {
             id: 'mp3',
@@ -1226,6 +1389,19 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                             </button>
                           )}
 
+                          {job.outputFormat !== 'mp3' &&
+                            job.outputBlob &&
+                            onGetSourceFile?.(job.id) && (
+                              <button
+                                type="button"
+                                onClick={() => setCompareJob(job)}
+                                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[#7F5318] dark:text-[#DFB365] text-xs sm:text-sm font-medium hover:bg-[#FBF4E6] dark:hover:bg-[#1A2133] transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <Columns2 className="w-3.5 h-3.5" />
+                                <span>{t.compareBtn}</span>
+                              </button>
+                            )}
+
                           {job.outputUrl && (
                             <button
                               type="button"
@@ -1657,6 +1833,106 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
                 </div>
               )}
 
+              {/* Background Music (video output only) */}
+              {outputFormat !== 'gif' && (
+                <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 p-3 space-y-2.5">
+                  <input
+                    ref={bgAudioInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setBgAudioFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <Music2 className="w-4 h-4 text-[#8E5F1E] dark:text-[#DFB365] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#3E3024] dark:text-[#DDD4C4]">
+                          {t.bgMusicTitle}
+                        </div>
+                        {bgAudioFile && (
+                          <div className="text-[11px] text-[#7F5318] dark:text-[#DFB365] truncate">
+                            {bgAudioFile.name}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {bgAudioFile && (
+                        <button
+                          type="button"
+                          onClick={() => setBgAudioFile(null)}
+                          className="text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                        >
+                          {t.bgMusicClear}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => bgAudioInputRef.current?.click()}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-[#8A6028]/20 dark:border-[#DFB365]/20 text-[11px] font-semibold text-[#7F5318] dark:text-[#DFB365] hover:bg-[#FBF4E6] dark:hover:bg-[#1C2336] cursor-pointer whitespace-nowrap"
+                      >
+                        {t.bgMusicPick}
+                      </button>
+                    </div>
+                  </div>
+                  {bgAudioFile && (
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['mix', 'replace'] as BgAudioMode[]).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setBgAudioMode(mode)}
+                            className={`min-h-[32px] rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              bgAudioMode === mode
+                                ? 'bg-[#8E5F1E] text-white border-[#8E5F1E] dark:bg-[#DFB365] dark:text-[#140F08] dark:border-[#DFB365]'
+                                : 'border-[#8A6028]/18 dark:border-[#DFB365]/18 text-[#4D3E2E] dark:text-[#C8BFA9]'
+                            }`}
+                          >
+                            {mode === 'mix' ? t.bgMusicModeMix : t.bgMusicModeReplace}
+                          </button>
+                        ))}
+                      </div>
+                      {bgAudioMode === 'mix' && (
+                        <div>
+                          <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                            <span>{t.bgMusicOrigVol}</span>
+                            <span className="font-mono-num">{originalVolume}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={150}
+                            value={originalVolume}
+                            onChange={(e) => setOriginalVolume(Number(e.target.value))}
+                            className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                          <span>{t.bgMusicTrackVol}</span>
+                          <span className="font-mono-num">{bgAudioVolume}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={150}
+                          value={bgAudioVolume}
+                          onChange={(e) => setBgAudioVolume(Number(e.target.value))}
+                          className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Watermark (Text or PNG Logo) */}
               <div className="rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 p-3.5 space-y-3">
                 <button
@@ -1803,6 +2079,109 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
             </>
           )}
 
+          {/* Audio Cutter & Ringtone Maker (when MP3 selected with a media item) */}
+          {outputFormat === 'mp3' && primaryAudioItem && audioPreviewDur > 0.5 && (
+            <div className="rounded-2xl border border-[#8A6028]/18 dark:border-[#DFB365]/18 bg-[#FBF4E6]/45 dark:bg-[#131927]/80 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7F5318] dark:text-[#DFB365]">
+                  <Scissors className="w-3.5 h-3.5" />
+                  <span>{t.ringtoneTitle}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleRingtonePreview}
+                  className="inline-flex items-center gap-1 min-h-[28px] px-2.5 rounded-lg bg-[#8E5F1E] text-white dark:bg-[#DFB365] dark:text-[#140F08] text-[11px] font-semibold cursor-pointer"
+                >
+                  {ringtonePlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>{ringtonePlaying ? t.ringtoneStop : t.ringtonePreview}</span>
+                </button>
+              </div>
+              <div className="text-[11px] text-[#685847] dark:text-[#A89F8F] truncate">
+                {primaryAudioItem.file.name} · {t.ringtoneDuration}:{' '}
+                <span className="font-mono-num font-semibold text-[#2E231A] dark:text-[#EAE2D3]">
+                  {formatDuration(
+                    Math.max(
+                      0,
+                      (primaryAudioItem.trimEnd ?? audioPreviewDur) - (primaryAudioItem.trimStart ?? 0),
+                    ),
+                  )}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                    <span>{t.ringtoneStart}</span>
+                    <span className="font-mono-num">{(primaryAudioItem.trimStart ?? 0).toFixed(1)}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0.5, (primaryAudioItem.trimEnd ?? audioPreviewDur) - 0.5)}
+                    step={0.1}
+                    value={primaryAudioItem.trimStart ?? 0}
+                    onChange={(e) =>
+                      handleUpdateSelectedItem(primaryAudioItem.id, {
+                        trimStart: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                    <span>{t.ringtoneEnd}</span>
+                    <span className="font-mono-num">
+                      {(primaryAudioItem.trimEnd ?? audioPreviewDur).toFixed(1)}s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={Math.min(audioPreviewDur, (primaryAudioItem.trimStart ?? 0) + 0.5)}
+                    max={audioPreviewDur}
+                    step={0.1}
+                    value={primaryAudioItem.trimEnd ?? audioPreviewDur}
+                    onChange={(e) =>
+                      handleUpdateSelectedItem(primaryAudioItem.id, {
+                        trimEnd: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                    <span>{t.ringtoneFadeIn}</span>
+                    <span className="font-mono-num">{fadeInSec.toFixed(1)}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    step={0.5}
+                    value={fadeInSec}
+                    onChange={(e) => setFadeInSec(Number(e.target.value))}
+                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#685847] dark:text-[#A89F8F] mb-0.5">
+                    <span>{t.ringtoneFadeOut}</span>
+                    <span className="font-mono-num">{fadeOutSec.toFixed(1)}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    step={0.5}
+                    value={fadeOutSec}
+                    onChange={(e) => setFadeOutSec(Number(e.target.value))}
+                    className="w-full accent-[#8E5F1E] dark:accent-[#DFB365]"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Start CTA */}
           <button
             type="button"
@@ -1911,6 +2290,160 @@ export const VideoConverter: React.FC<VideoConverterProps> = ({
           </div>
         </div>
       )}
+
+      {/* Merge Videos with Transitions Modal */}
+      {mergeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.mergeModalTitle}
+          onClick={() => setMergeModalOpen(false)}
+        >
+          <div
+            className="cinema-card w-full max-w-lg max-h-[90vh] rounded-3xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#8A6028]/14 dark:border-[#DFB365]/14">
+              <div className="flex items-center gap-2">
+                <Merge className="w-5 h-5 text-[#8E5F1E] dark:text-[#DFB365]" />
+                <h3 className="text-base font-bold text-[#201812] dark:text-[#F4ECDF]">
+                  {t.mergeModalTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMergeModalOpen(false)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#685847] dark:text-[#A89F8F] hover:bg-[#EFE8DB] dark:hover:bg-[#1A2133] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              <div>
+                <p className="text-xs text-[#685847] dark:text-[#A89F8F] mb-2">
+                  {t.mergeClipOrderHint}
+                </p>
+                <div className="space-y-1.5">
+                  {mergeOrderIds.map((id, idx) => {
+                    const clip = selectedVideoList.find((v) => v.id === id);
+                    if (!clip) return null;
+                    return (
+                      <div
+                        key={id}
+                        className="flex items-center gap-2 rounded-xl border border-[#8A6028]/16 dark:border-[#DFB365]/14 bg-[#FFFDF9] dark:bg-[#131927] px-2.5 py-2"
+                      >
+                        <span className="w-5 h-5 rounded-full bg-[#8E5F1E]/15 dark:bg-[#DFB365]/15 text-[#7F5318] dark:text-[#DFB365] text-[11px] font-bold flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="flex-1 text-xs truncate text-[#2E231A] dark:text-[#EAE2D3]">
+                          {clip.file.name}
+                        </span>
+                        {clip.duration ? (
+                          <span className="text-[11px] font-mono-num text-[#685847] dark:text-[#A89F8F]">
+                            {formatDuration(clip.duration)}
+                          </span>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveMergeClip(idx, -1)}
+                          className="p-1 rounded-lg hover:bg-[#EFE8DB] dark:hover:bg-[#1D2538] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === mergeOrderIds.length - 1}
+                          onClick={() => handleMoveMergeClip(idx, 1)}
+                          className="p-1 rounded-lg hover:bg-[#EFE8DB] dark:hover:bg-[#1D2538] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#3C2F22] dark:text-[#E7DFCE] mb-2">
+                  {t.mergeTransitionLabel}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['none', t.trNone],
+                      ['fade', t.trFade],
+                      ['dissolve', t.trDissolve],
+                      ['wipeleft', t.trWipeLeft],
+                      ['wiperight', t.trWipeRight],
+                      ['slideleft', t.trSlideLeft],
+                      ['slideright', t.trSlideRight],
+                      ['circleopen', t.trCircleOpen],
+                      ['zoomin', t.trZoomIn],
+                    ] as [MergeTransitionType, string][]
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setMergeTransition(val)}
+                      className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        mergeTransition === val
+                          ? 'bg-[#8E5F1E] text-white border-[#8E5F1E] dark:bg-[#DFB365] dark:text-[#140F08] dark:border-[#DFB365]'
+                          : 'border-[#8A6028]/18 dark:border-[#DFB365]/18 text-[#4D3E2E] dark:text-[#C8BFA9] hover:bg-[#F3E9D8] dark:hover:bg-[#1B2336]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {mergeTransition !== 'none' && (
+                <div>
+                  <div className="text-xs font-semibold text-[#3C2F22] dark:text-[#E7DFCE] mb-2">
+                    {t.mergeDurationLabel}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[0.5, 0.8, 1.2].map((dur) => (
+                      <button
+                        key={dur}
+                        type="button"
+                        onClick={() => setMergeTransitionDuration(dur)}
+                        className={`min-h-[34px] rounded-lg text-xs font-mono-num font-semibold border transition-colors cursor-pointer ${
+                          mergeTransitionDuration === dur
+                            ? 'bg-[#8E5F1E] text-white border-[#8E5F1E] dark:bg-[#DFB365] dark:text-[#140F08] dark:border-[#DFB365]'
+                            : 'border-[#8A6028]/18 dark:border-[#DFB365]/18 text-[#4D3E2E] dark:text-[#C8BFA9]'
+                        }`}
+                      >
+                        {dur}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleConfirmMerge}
+                className="btn-cinema w-full min-h-[46px] rounded-xl text-sm font-semibold cursor-pointer"
+              >
+                {t.mergeStartBtn.replace('{count}', String(mergeOrderIds.length))}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Before / After Compare Modal */}
+      <BeforeAfterModal
+        open={Boolean(compareJob)}
+        onClose={() => setCompareJob(null)}
+        t={t}
+        job={compareJob}
+        sourceFile={compareJob ? onGetSourceFile?.(compareJob.id) : undefined}
+      />
     </div>
   );
 };

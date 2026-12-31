@@ -150,60 +150,8 @@ jobs:
             echo "SIGN_KEY_PASS=android" >> "$GITHUB_ENV"
           fi
 
-      - name: Configure version, signing & Android permissions
-        run: |
-          node -e '
-            const fs = require("fs");
-            const code = process.env.VERSION_CODE;
-            const name = process.env.VERSION_NAME;
-            if (!code || !/^\\d+$/.test(code) || !name) {
-              throw new Error(\`Invalid version values: code=\${code}, name=\${name}\`);
-            }
-            const gradlePath = "android/app/build.gradle";
-            let gradle = fs.readFileSync(gradlePath, "utf8");
-            gradle = gradle.replace(/versionCode\\s+\\d+/, \`versionCode \${code}\`);
-            gradle = gradle.replace(/versionName\\s+"[^"]*"/, \`versionName "\${name}"\`);
-            const signingLines = [
-              "        klipfoto {",
-              "            storeFile file(System.getenv(\\\"SIGN_STORE_FILE\\\"))",
-              "            storePassword System.getenv(\\\"SIGN_STORE_PASS\\\")",
-              "            keyAlias System.getenv(\\\"SIGN_KEY_ALIAS\\\")",
-              "            keyPassword System.getenv(\\\"SIGN_KEY_PASS\\\")",
-              "        }",
-            ].join("\\n");
-            const signingBlock = ["", "    signingConfigs {", signingLines, "    }", ""].join("\\n");
-            if (!gradle.includes("signingConfigs {")) {
-              gradle = gradle.replace("buildTypes {", signingBlock + "\\n    buildTypes {");
-            } else if (!gradle.includes("klipfoto {")) {
-              gradle = gradle.replace("signingConfigs {", "signingConfigs {\\n" + signingLines);
-            }
-            if (/buildTypes\\s*\\{[\\s\\S]*?\\bdebug\\s*\\{/.test(gradle)) {
-              gradle = gradle.replace(/\\bdebug\\s*\\{/, "debug {\\n            signingConfig signingConfigs.klipfoto");
-            } else {
-              gradle = gradle.replace("buildTypes {", "buildTypes {\\n        debug {\\n            signingConfig signingConfigs.klipfoto\\n        }");
-            }
-            if (/\\brelease\\s*\\{/.test(gradle)) {
-              gradle = gradle.replace(/\\brelease\\s*\\{/, "release {\\n            signingConfig signingConfigs.klipfoto");
-            }
-            fs.writeFileSync(gradlePath, gradle, "utf8");
-
-            const manifestPath = "android/app/src/main/AndroidManifest.xml";
-            let manifest = fs.readFileSync(manifestPath, "utf8");
-            const perms = [
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.VIBRATE",
-              "android.permission.WAKE_LOCK",
-              "android.permission.READ_MEDIA_VIDEO",
-              "android.permission.READ_MEDIA_IMAGES",
-              "android.permission.READ_MEDIA_AUDIO",
-            ];
-            const missing = perms.filter((p) => !manifest.includes(p));
-            if (missing.length > 0) {
-              const block = missing.map((p) => \`    <uses-permission android:name="\${p}" />\`).join("\\n") + "\\n";
-              manifest = manifest.replace("<application", block + "    <application");
-              fs.writeFileSync(manifestPath, manifest, "utf8");
-            }
-          '
+      - name: Configure version, signing, permissions & clean stale icons
+        run: node scripts/configure-android.mjs
 
       - name: Build Android APK
         working-directory: android
@@ -247,7 +195,7 @@ export const CAPACITOR_CONFIG_JSON = `{
   "plugins": {
     "LocalNotifications": {
       "smallIcon": "ic_stat_klipfoto",
-      "iconColor": "#2563EB"
+      "iconColor": "#C99646"
     }
   }
 }
